@@ -2009,11 +2009,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const shown = trace.turns.filter((t) => !trace.dropped || t.n === latest || kept.has(t.n));
     if (trace.dropped) {
       const older = trace.turns.length - shown.length;
+      const turns = older ? `${older} ${older > 1 ? "tours anciens" : "tour ancien"} et ` : "";
+      const actions = `${trace.dropped} ${trace.dropped > 1 ? "actions anciennes" : "action ancienne"}`;
       out.push(
-        ui.text(
-          `${older ? `${`${older} tour${older > 1 ? "s anciens" : " ancien"}`} et ` : ""}${`${trace.dropped} action${trace.dropped > 1 ? "s anciennes" : " ancienne"}`} hors du panneau : présents dans l’export.`,
-          { ...MICRO, color: "text-muted", w: "full", wrap: true },
-        ),
+        ui.text(`${turns}${actions} hors du panneau : présents dans l’export.`, {
+          ...MICRO,
+          color: "text-muted",
+          w: "full",
+          wrap: true,
+        }),
       );
     }
     for (const turn of shown) {
