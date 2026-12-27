@@ -389,6 +389,16 @@ export class TrajectoryStore {
     this.onRecord?.(sessionId, { type: "request.context", created: at, data });
   }
 
+  /** Traces saved before speeds were recorded still hold the timestamps to compute them. */
+  private backfill(trace: Trace) {
+    const rebuild = !trace.models;
+    for (const span of trace.spans) {
+      if (span.kind !== "step" || span.speed || span.end === undefined) continue;
+      if (span.firstToken === undefined || !span.tokens) continue;
+      this.measure(trace, span, span.end, span.status === "error", rebuild);
+    }
+  }
+
   /** Restores a saved trace, upgrading files written by earlier versions of the plugin. */
   load(trace: Trace, now = Date.now()) {
     if (trace?.version !== 1 || typeof trace.sessionId !== "string") return;
@@ -415,6 +425,7 @@ export class TrajectoryStore {
       .reverse()
       .find((s) => s.kind === "step" && s.status === "running");
     if (step) this.openStep.set(trace.sessionId, step.id);
+    this.backfill(trace);
     this.traces.set(trace.sessionId, trace);
   }
 
@@ -441,7 +452,7 @@ export class TrajectoryStore {
   }
 
   /** Measures a finished request and adds it to its model's totals. */
-  private measure(trace: Trace, span: Span, at: number, error: boolean) {
+  private measure(trace: Trace, span: Span, at: number, error: boolean, count = true) {
     const own = trace.spans.filter((s) => s.stepId === span.id);
     const streamEnd = span.streamEnd ?? (own.some((s) => s.kind === "tool") ? undefined : at);
     span.speed = speedOf({
@@ -453,6 +464,7 @@ export class TrajectoryStore {
     });
     delete span.liveChars;
     delete span.liveFragments;
+    if (!count) return;
     record(this.stats(trace, span), {
       at,
       speed: span.speed,

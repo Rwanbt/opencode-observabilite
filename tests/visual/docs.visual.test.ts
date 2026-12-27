@@ -15,8 +15,9 @@ const docs = join(import.meta.dirname, "..", "..", "docs");
 const shots = [
   { name: "panel-dark", theme: "dark", width: 440, press: [] },
   { name: "panel-analysis", theme: "dark", width: 440, press: ["page-analysis", "open-context"] },
-  { name: "panel-requests", theme: "dark", width: 440, press: ["page-analysis", "open-requests"] },
-  { name: "panel-models", theme: "dark", width: 440, press: ["page-models"] },
+  { name: "panel-requests", theme: "dark", width: 440, press: ["request-step:m1:1800000000200"] },
+  { name: "panel-models", theme: "dark", width: 440, press: ["open-models"] },
+  { name: "panel-export", theme: "dark", width: 440, press: ["observabilite-export"] },
   { name: "panel-light", theme: "light", width: 440, press: [] },
   { name: "panel-inspector", theme: "dark", width: 440, press: ["rec-c2"] },
   { name: "panel-zoom", theme: "dark", width: 440, press: ["zoom-in"] },

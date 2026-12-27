@@ -257,29 +257,37 @@ describe("panel", () => {
     await press("page-analysis");
     const closed = texts(m.panel()).join("\n");
     expect(closed).toContain("Rien à signaler");
-    for (const title of ["Contexte", "Outils", "Requêtes", "Comparer", "Exporter"])
-      expect(closed).toContain(title);
+    for (const title of ["Contexte", "Outils", "Comparer"]) expect(closed).toContain(title);
     expect(closed).not.toContain("Définitions d’outils");
-    await press("open-context", "open-tools", "open-requests");
+    await press("open-context", "open-tools");
     const open = texts(m.panel()).join("\n");
     expect(open).toContain("Définitions d’outils");
     expect(open).not.toContain("Outils les plus lourds");
-    await press("context-detail", "request-m1");
-    const detail = texts(m.panel()).join("\n");
-    expect(detail).toContain("Outils les plus lourds");
-    expect(detail).toContain('{"maxTokens":32000}');
-    expect(detail).toContain("appel d’outil");
+    await press("context-detail");
+    expect(texts(m.panel())).toContain("Outils les plus lourds");
+  });
+
+  it("opens a request's record from its row in the trace", async () => {
+    const { m, press, store } = await opened();
+    const step = store.get(PARENT)?.spans.find((x) => x.kind === "step")?.id as string;
+    const row = texts(find(m.panel(), `request-${step}`)).join("\n");
+    expect(row).toContain("1er token 100 ms");
+    expect(row).toContain("lus");
+    await press(`request-${step}`);
+    const record = texts(m.panel()).join("\n");
+    expect(record).toContain('{"maxTokens":32000}');
+    expect(record).toContain("appel d’outil");
   });
 
   it("compares with another session and offers the rated export once rated", async () => {
     const { m, press } = await opened();
     await press("page-analysis", "open-compare", "compare-ses_other");
     expect(texts(m.panel())).toContain("Autre : Même tâche, autre modèle");
-    await press("open-export");
+    await press("page-trace", "observabilite-export");
     expect(find(m.panel(), "export-dataset").props.disabled).toBe(true);
-    await press("page-trace", "rec-text:m2:0", "rate-good");
+    await press("rec-text:m2:0", "rate-good");
     expect(find(m.panel(), "rate-good").props.selected).toBe(true);
-    await press("page-analysis", "export-dataset");
+    await press("export-dataset");
     expect(m.toasts).toEqual([["Fichier écrit", "/home/alice/Téléchargements/exemples.jsonl"]]);
   });
 

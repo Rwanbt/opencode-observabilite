@@ -88,7 +88,7 @@ function figure(key, title, value, note, help, width) {
         truncate: true,
         w: width,
       }),
-      cell(note, { w: width }),
+      cell(note, { w: width, color: "text-muted" }),
     ],
   );
 }
@@ -99,76 +99,91 @@ const WRITE_HELP =
   "Écriture : tokens générés (réflexion comprise), du premier token à la fin du flux.";
 
 /** The session's latest request: live while it runs, measured once it ends. */
-function speedCard(trace, now, width) {
+function speedCard(trace, now, width, extra) {
   const steps = trace.spans.filter((s) => s.kind === "step");
   const running = steps.findLast((s) => s.status === "running");
   const step = running || steps.findLast((s) => s.speed);
   if (!step) return false;
   // Only the same model's figures may stand in for the running request.
-  const previous = steps.findLast(
-    (s) => s.speed && s.name === step?.name && s.providerID === step?.providerID,
-  );
+  const same = steps.filter((s) => s.name === step.name && s.providerID === step.providerID);
+  const previous = same.findLast((s) => s.speed);
   const inner = width - 22;
-  const half = Math.floor((inner - 8) / 2);
+  const third = Math.floor((inner - 12) / 3);
   const stats = Object.values(trace.models || {}).find(
     (m) => m.model === step.name && m.providerID === (step.providerID ?? "?"),
   );
   let estimated = false;
   let write = step.speed?.write;
   let writeNote = write ? level(write).name : "pas mesurée";
+  let ttft = step.speed?.ttft;
+  let ttftNote = ttft === undefined ? "pas mesuré" : "dernière requête";
+  // A mostly cached prompt leaves too little to read for a rate: the last real one stays.
   let read = step.speed?.read;
-  let readNote =
-    step.speed?.ttft === undefined ? "pas mesurée" : `1er token ${seconds(step.speed.ttft)}`;
+  let readNote = step.local === false ? "avec réseau" : "dernière requête";
+  if (!read) {
+    read = same.findLast((s) => s.speed?.read)?.speed.read;
+    readNote = read ? "mesure précédente" : "prompt en cache";
+  }
   if (running) {
     const first = running.firstToken;
     // Until this request can be measured, the previous one stays on screen.
-    const last = previous?.speed;
-    read = last?.read;
-    write = last?.write;
+    write = previous?.speed?.write;
     if (first === undefined) {
-      readNote = `en attente, ${seconds(now - running.start)}`;
-      writeNote = write ? "requête précédente" : "en attente";
+      ttft = now - running.start;
+      ttftNote = "en attente…";
+      writeNote = write ? "précédente" : "en attente";
     } else {
-      readNote = read
-        ? `précédente · ici ${seconds(first - running.start)}`
-        : `1er token ${seconds(first - running.start)}`;
+      ttft = first - running.start;
+      ttftNote = "en cours";
       const elapsed = (now - first) / 1000;
       const tokens = (running.liveChars || 0) / CHARS_PER_TOKEN;
       const streaming = (running.liveFragments || 0) >= MIN_FRAGMENTS;
       const live = streaming && elapsed >= 0.5 && tokens >= 8 ? tokens / elapsed : undefined;
       write = live ?? write;
-      writeNote = live
-        ? `en direct, estimé · ${level(live).name}`
-        : write
-          ? "requête précédente"
-          : "génération en cours";
+      writeNote = live ? "en direct, estimé" : write ? "précédente" : "en cours";
       estimated = live !== undefined;
     }
   }
-  if (read && step.local === false) readNote += ", réseau compris";
   const prompt = stats?.lastPrompt || 0;
   const context = step.context;
   const used = share(prompt, context);
   return ui.col({ key: "speed", ...CARD }, [
     ui.row({ w: "full", align: "center", gap: 6 }, [
-      cell(step.name, { ...SUB, color: "text-muted", grow: 1 }),
-      label(step.local === true ? "Local" : step.local === false ? "Cloud" : ""),
+      cell(step.name, { ...SUB, color: "text-chrome", grow: 1 }),
+      label(step.local === true ? "Local" : step.local === false ? "Cloud" : "", {
+        color: "text-muted",
+      }),
     ]),
-    ui.row({ w: "full", gap: 8 }, [
+    ui.row({ w: "full", gap: 6 }, [
       figure(
         "speed-write",
         "Écriture",
-        write ? `${estimated ? "≈ " : ""}${tps(write)}` : "—",
-        writeNote,
+        write ? `${estimated ? "≈ " : ""}${rate(write)}` : "—",
+        write ? `tok/s · ${writeNote}` : writeNote,
         write ? `${WRITE_HELP} ${level(write).hint}.` : WRITE_HELP,
-        half,
+        third,
       ),
-      figure("speed-read", "Lecture", tps(read), readNote, READ_HELP, half),
+      figure(
+        "speed-read",
+        "Lecture",
+        rate(read),
+        read ? `tok/s · ${readNote}` : readNote,
+        READ_HELP,
+        third,
+      ),
+      figure(
+        "speed-ttft",
+        "1er token",
+        ttft === undefined ? "—" : seconds(ttft),
+        ttftNote,
+        "Attente avant le premier token de la réponse",
+        third,
+      ),
     ]),
     context > 0 &&
       prompt > 0 &&
       ui.row({ w: "full", gap: 8, align: "center" }, [
-        label("Contexte"),
+        label("Contexte", { color: "text-muted" }),
         gauge(
           "speed-context",
           used,
@@ -176,14 +191,21 @@ function speedCard(trace, now, width) {
           used > 0.85 ? "status-danger" : used > 0.65 ? "status-warning" : "status-success",
           `Dernier prompt : ${prompt} tokens sur ${context} (${percent(used)})`,
         ),
-        cell(`${percent(used)} de ${Math.round(context / 1000)} k`, { tabular: true, grow: 1 }),
+        cell(`${percent(used)} de ${Math.round(context / 1000)} k`, {
+          tabular: true,
+          color: "text-muted",
+          grow: 1,
+        }),
       ]),
+    (stats?.recent || []).filter((r) => r.write).length > 1 &&
+      label("Écriture des dernières requêtes"),
     sparkline(
       "speed-history",
       (stats?.recent || []).map((r) => r.write),
       inner,
       "Vitesse d’écriture des dernières requêtes de cette session",
     ),
+    extra,
   ]);
 }
 

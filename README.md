@@ -16,18 +16,18 @@ natif du panneau Contexte de Rune.
 ## Vitesse des modèles, locaux et cloud
 
 <p align="center">
-  <img src="docs/panel-models.png" width="440" alt="Page Modèles : machine locale puis vitesse par modèle (données fictives)">
+  <img src="docs/panel-models.png" width="440" alt="Page Trace : carte du modèle avec moyennes et machine dépliées (données fictives)">
 </p>
 
-- **Sous l’en-tête de la trace** : vitesse d’**écriture** et de **lecture** de la dernière
-  requête (estimée en direct pendant la génération, seulement si
-  le fournisseur diffuse le texte au fil de l’eau), premier token, remplissage du contexte
-  et historique.
-- **Page Modèles** : moyennes, record, premier token, cache, tokens, coût, erreurs et nouveaux
-  essais par modèle, sur la session et ses sous-agents, avec un filtre Local / Cloud.
-- **Ma machine** : VRAM, charge et température (`nvidia-smi`), modèles chargés par Ollama,
-  LM Studio ou llama.cpp (quantification, contexte, part sur GPU ; vitesses mesurées par
-  llama.cpp s’il est lancé avec `--metrics`).
+- **Carte du modèle**, sous l’en-tête de la trace : **écriture**, **lecture** et **premier token**
+  de la dernière requête, remplissage du contexte et historique. L’écriture est estimée en direct
+  seulement si le fournisseur diffuse le texte au fil de l’eau. Un prompt presque entièrement en
+  cache ne permet pas de mesurer la lecture : la dernière mesure reste affichée.
+- **Moyennes par modèle et machine**, repliées dans la carte : moyennes, record, médianes et pires
+  cas, cache, tokens, coût, erreurs, sur la session et ses sous-agents.
+- **Ma machine**, au même endroit si un modèle local a servi : VRAM, charge et température
+  (`nvidia-smi`), modèles chargés par Ollama, LM Studio ou llama.cpp (quantification, contexte,
+  part sur GPU ; vitesses mesurées par llama.cpp s’il est lancé avec `--metrics`).
 
 | Surnom | Écriture (tok/s) |
 |---|---|
@@ -49,7 +49,7 @@ adresses, et sur les ports par défaut d’Ollama et de LM Studio.
 
 <p align="center">
   <img src="docs/panel-analysis.png" width="440" alt="Page Analyse : verdict puis sections repliées, contexte ouvert (données fictives)">
-  <img src="docs/panel-requests.png" width="440" alt="Page Analyse : liste des requêtes récentes (données fictives)">
+  <img src="docs/panel-requests.png" width="440" alt="Page Trace : fiche d’une requête ouverte (données fictives)">
 </p>
 
 La page commence par **À surveiller**, en mots simples : réponses coupées, appel répété à
@@ -60,15 +60,12 @@ harnais lourd, modèle qui déborde en RAM. Le reste est replié tant qu’on ne
   détail par outil et par partie du prompt. Le total est mesuré, la répartition est **estimée**.
 - **Outils** : appels, échecs, durée médiane et maximale, poids des résultats, y compris les
   appels lancés par un script (`execute`) et ceux des sous-agents.
-- **Requêtes** : les 30 dernières, chacune avec sa fiche (réglages, raison d’arrêt, vitesses,
-  cache) et, pour un modèle local, la machine et les courbes de charge, VRAM et température.
 - **Comparer** : cette session à côté d’une autre (temps de travail, tokens, erreurs, vitesses).
-- **Exporter** : session complète, réponses notées en JSONL (format de conversation pour évaluer
-  ou entraîner) ou OpenTelemetry (OTLP/JSON, sans le contenu), écrits dans Téléchargements.
 
-Pour noter une réponse, ouvrez-la dans la page Trace : **Bonne** ou **Mauvaise**. Sur une ligne
-`execute`, l’inspecteur liste ses appels internes. La page **Modèles** ajoute, à la demande,
-médianes et pires cas.
+Dans la page **Trace** : chaque ligne **Requête** donne écriture, premier token, lecture et tokens,
+et s’ouvre sur sa fiche (réglages, raison d’arrêt, cache ; pour un modèle local, machine et courbes
+de charge, VRAM et température, sur les 30 dernières requêtes). Ouvrez une réponse pour la noter
+**Bonne** ou **Mauvaise** ; sur une ligne `execute`, l’inspecteur liste ses appels internes.
 
 Le cache KV n’apparaît que si llama.cpp l’expose dans `/metrics`. Le décodage spéculatif n’est
 pas mesuré.
@@ -80,7 +77,9 @@ Chaque session a un journal (`<session>.journal.jsonl`) qui n’est jamais élag
 (prompt système et outils quand ils changent, options à chaque requête). Le panneau n’affiche que
 les 600 actions les plus récentes ; le journal et l’export les ont toutes.
 
-**Exporter** (en haut du panneau) écrit dans le dossier Téléchargements un JSON contenant la
+**Exporter** (en haut de la trace) propose trois fichiers, écrits dans le dossier Téléchargements :
+les réponses notées en JSONL (format de conversation pour évaluer ou entraîner), OpenTelemetry
+(OTLP/JSON, sans le contenu) et la session complète, un JSON contenant la
 conversation telle qu’OpenCode la garde, puis, pour la session et ses sous-agents, la trace et le
 journal, les statistiques par modèle et l’état de la machine. Les sessions antérieures à cette
 version n’ont pas de journal : leur conversation reste exportée en entier.

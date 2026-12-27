@@ -6,8 +6,6 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
           text "Trace" {size=12 weight="medium" lineHeight=16 tracking=-0.02 color="text-chrome" noWrap=true}
         row {key="page-analysis" role="button" focusable=true grow=1 h=24 center=true radius=4 cursor="pointer" hover="surface-hover" label="Page Analyse" help="Page Analyse" selected=false onPress}
           text "Analyse" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" noWrap=true}
-        row {key="page-models" role="button" focusable=true grow=1 h=24 center=true radius=4 cursor="pointer" hover="surface-hover" label="Page Modèles" help="Page Modèles" selected=false onPress}
-          text "Modèles" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" noWrap=true}
       col {key="u-head" w="full" gap=8}
         row {w="full" align="center" justify="between" gap=8}
           row {align="center" gap=0 shrink=true minW=0 label="Erreur, 21 s, 11 actions" help="Erreur"}
@@ -19,8 +17,6 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
               box {w=2 h=2 radius=1 fill="icon-weak"}
             box {w=7 h=1 shrink=false}
             text "Terminé avec erreurs" {size=13 weight="medium" lineHeight=16 tracking=-0.04 color="status-danger" truncate=true shrink=true minW=0}
-          row {key="observabilite-read" role="button" focusable=true h=24 px=7 center=true radius=4 hover="surface-hover" hoverTransition=0.18 label="Actualiser la trace" help="Actualiser la trace" onPress}
-            text "Actualiser" {size=11 color="text-faint" noWrap=true}
         frame {key="u-rail" w="full" h=8 shrink=false help="Shell 45% · Subagents 19% · Thinking 13% · Reserve 11% · MCP 6.7% · Files 5.6% · Messages <0.1%"}
           box {h=4 radius=1.5 fill="surface-2"}
           row {h=4 gap=1 align="center"}
@@ -33,31 +29,39 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
             box {key="rs-chat" grow=2 h=4 radius=1 fill="#313130ff" opacity=0.92}
         row {w="full" align="center" gap=8}
           row {grow=1 shrink=true minW=0}
-            text "build · claude-opus · 75 k lus · 1.8 k générés · $0.083" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" truncate=true shrink=true minW=0}
-          row {key="observabilite-export" role="button" focusable=true h=24 px=7 center=true radius=4 hover="surface-hover" hoverTransition=0.18 label="Exporter la session et ses traces en JSON" help="Exporter la session et ses traces en JSON (dossier Téléchargements)" onPress}
+            text "build · 75 k lus · 1.8 k générés · $0.083" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-muted" truncate=true shrink=true minW=0}
+          row {key="observabilite-export" role="button" focusable=true h=24 px=7 center=true radius=4 hover="surface-hover" hoverTransition=0.18 label="Exporter la session" help="Exporter : session complète, réponses notées ou OpenTelemetry" selected=false onPress}
             text "Exporter" {size=11 color="text-faint" noWrap=true}
       col {key="speed" w="full" px=10 py=8 gap=6 radius=6 fill="surface-1" border="border-weak" borderWidth=0.5}
         row {w="full" align="center" gap=6}
-          text "claude-opus" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" truncate=true shrink=true minW=0 grow=1}
-          text "Cloud" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" noWrap=true}
-        row {w="full" gap=8}
-          col {key="speed-write" w=141 gap=1 shrink=false help="Écriture : tokens générés (réflexion comprise), du premier token à la fin du flux. 200 tok/s et plus." label="Écriture : 400 tok/s. Fusée"}
-            text "Écriture" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=141}
-            text "400 tok/s" {size=22 weight="medium" lineHeight=26 tracking=-0.04 tabular=true color="text-chrome" truncate=true w=141}
-            text "Fusée" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" truncate=true shrink=true minW=0 w=141}
-          col {key="speed-read" w=141 gap=1 shrink=false help="Lecture : tokens du prompt non mis en cache, divisés par l’attente du premier token. Comprend le réseau, la file d’attente et le chargement du modèle." label="Lecture : 150 k tok/s. 1er token 100 ms, réseau compris"}
-            text "Lecture" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=141}
-            text "150 k tok/s" {size=15 weight="medium" lineHeight=26 tracking=-0.04 tabular=true color="text-chrome" truncate=true w=141}
-            text "1er token 100 ms, réseau compris" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" truncate=true shrink=true minW=0 w=141}
+          text "claude-opus" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-chrome" truncate=true shrink=true minW=0 grow=1}
+          text "Cloud" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" noWrap=true}
+        row {w="full" gap=6}
+          col {key="speed-write" w=92 gap=1 shrink=false help="Écriture : tokens générés (réflexion comprise), du premier token à la fin du flux. 200 tok/s et plus." label="Écriture : 400. tok/s · Fusée"}
+            text "Écriture" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
+            text "400" {size=22 weight="medium" lineHeight=26 tracking=-0.04 tabular=true color="text-chrome" truncate=true w=92}
+            text "tok/s · Fusée" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
+          col {key="speed-read" w=92 gap=1 shrink=false help="Lecture : tokens du prompt non mis en cache, divisés par l’attente du premier token. Comprend le réseau, la file d’attente et le chargement du modèle." label="Lecture : 150 k. tok/s · avec réseau"}
+            text "Lecture" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
+            text "150 k" {size=22 weight="medium" lineHeight=26 tracking=-0.04 tabular=true color="text-chrome" truncate=true w=92}
+            text "tok/s · avec réseau" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
+          col {key="speed-ttft" w=92 gap=1 shrink=false help="Attente avant le premier token de la réponse" label="1er token : 100 ms. dernière requête"}
+            text "1er token" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
+            text "100 ms" {size=22 weight="medium" lineHeight=26 tracking=-0.04 tabular=true color="text-chrome" truncate=true w=92}
+            text "dernière requête" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 w=92}
         row {w="full" gap=8 align="center"}
-          text "Contexte" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" noWrap=true}
+          text "Contexte" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" noWrap=true}
           row {key="speed-context" w=100 h=4 radius=1.5 fill="surface-3" shrink=false help="Dernier prompt : 29000 tokens sur 200000 (14 %)" label="Dernier prompt : 29000 tokens sur 200000 (14 %)"}
             box {w=14 h=4 radius=1.5 fill="status-success" shrink=false}
-          text "14 % de 200 k" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" truncate=true shrink=true minW=0 tabular=true grow=1}
+          text "14 % de 200 k" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 tabular=true grow=1}
+        text "Écriture des dernières requêtes" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" noWrap=true}
         row {key="speed-history" w=290 h=24 gap=1 align="end" shrink=false help="Vitesse d’écriture des dernières requêtes de cette session" label="Vitesse d’écriture des dernières requêtes de cette session"}
           box {w=8 h=23 radius=1 fill="avatar-blue" shrink=false}
           box {w=8 h=11 radius=1 fill="avatar-blue" shrink=false}
           box {w=8 h=24 radius=1 fill="avatar-blue" shrink=false}
+        row {key="open-models" role="button" focusable=true w="full" h=24 gap=6 align="center" radius=3 cursor="pointer" hover="surface-hover" label="Moyennes par modèle et machine" onPress}
+          icon "chevron-right" {size=12 color="icon-weak"}
+          text "Moyennes par modèle et machine" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" truncate=true shrink=true minW=0}
       col {key="sec-time" w="full" gap=4}
         col {w="full" gap=2}
           row {w="full" h=20 align="center"}
@@ -183,12 +187,13 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
               row {w=36 justify="end" align="center" shrink=false}
                 text "" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" opacity=0.54 noWrap=true}
           box {w="full" h=0.5 fill="border-base"}
-          row {w="full" h=22 pl=12 pr=12 gap=8 align="center" fill="surface-1" help="386 tok/s · claude-opus · 21 k lus · 1.1 k générés · lit 120 k tok/s · 1er token 100 ms"}
-            text "Requête #1" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" noWrap=true}
-            text "386 tok/s · claude-opus · 21 k lus · 1.1 k générés · lit 120 k tok/s · 1er token 100 ms" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" truncate=true shrink=true minW=0 grow=1}
-            row {w=52 justify="end" align="center" shrink=false}
-              text "7.0 s" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" noWrap=true}
-            box {w=36 shrink=false}
+          col {key="request-step:m1:1800000000200" role="button" focusable=true w="full" px=12 py=4 gap=1 fill="surface-1" cursor="pointer" hover="surface-hover" label="Requête 1, 386 tok/s · 7.0 s, 1er token 100 ms · lit 120 k tok/s · 21 k lus · 1.1 k générés" help="Ouvrir la fiche : réglages, arrêt, cache, machine" selected=false onPress}
+            row {w="full" gap=6 align="center"}
+              icon "chevron-right" {size=11 color="icon-weak"}
+              text "Requête #1" {size=11 weight="medium" lineHeight=14 tracking=0.02 color="text-chrome" noWrap=true}
+              spacer
+              text "386 tok/s · 7.0 s" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-chrome" noWrap=true}
+            text "1er token 100 ms · lit 120 k tok/s · 21 k lus · 1.1 k générés" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-muted" w="full" wrap=true}
           frame {key="rec-think:m1:0" role="button" focusable=true w="full" h=28 hover="surface-hover" press="surface-press" cursor="pointer" onHover hoverTransition=0.18 selected=false label="Réflexion Lire la config puis lancer le build, Réussi, 1.2 s" help="Réflexion · Réussi — clic : inspecter · Entrée : détail complet" onKey onPress}
             box {h=0.5 fill="border-weak"}
             row {pl=12 pr=12 gap=8 align="center"}
@@ -268,12 +273,13 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
                 text "  \"command\": \"pnpm build\"" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-chrome" wrap=true}
                 text "}" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-chrome" wrap=true}
           box {w="full" h=0.5 fill="border-base"}
-          row {w="full" h=22 pl=12 pr=12 gap=8 align="center" fill="surface-1" help="188 tok/s · claude-opus · 25 k lus · 600 générés · lit 140 k tok/s · 1er token 100 ms"}
-            text "Requête #2" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" noWrap=true}
-            text "188 tok/s · claude-opus · 25 k lus · 600 générés · lit 140 k tok/s · 1er token 100 ms" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" truncate=true shrink=true minW=0 grow=1}
-            row {w=52 justify="end" align="center" shrink=false}
-              text "3.7 s" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" noWrap=true}
-            box {w=36 shrink=false}
+          col {key="request-step:m2:1800000007300" role="button" focusable=true w="full" px=12 py=4 gap=1 fill="surface-1" cursor="pointer" hover="surface-hover" label="Requête 2, 188 tok/s · 3.7 s, 1er token 100 ms · lit 140 k tok/s · 25 k lus · 600 générés" help="Ouvrir la fiche : réglages, arrêt, cache, machine" selected=false onPress}
+            row {w="full" gap=6 align="center"}
+              icon "chevron-right" {size=11 color="icon-weak"}
+              text "Requête #2" {size=11 weight="medium" lineHeight=14 tracking=0.02 color="text-chrome" noWrap=true}
+              spacer
+              text "188 tok/s · 3.7 s" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-chrome" noWrap=true}
+            text "1er token 100 ms · lit 140 k tok/s · 25 k lus · 600 générés" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-muted" w="full" wrap=true}
           frame {key="rec-c3" role="button" focusable=true w="full" h=28 hover="surface-hover" press="surface-press" cursor="pointer" onHover hoverTransition=0.18 selected=false label="Outil task, Explorer les erreurs, Réussi, 1.7 s" help="Outil · Réussi — clic : inspecter · Entrée : détail complet" onKey onPress}
             box {h=0.5 fill="border-weak"}
             row {pl=12 pr=12 gap=8 align="center"}
@@ -330,12 +336,13 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
               row {w=36 justify="end" align="center" shrink=false}
                 text "" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" opacity=0.54 noWrap=true}
           box {w="full" h=0.5 fill="border-base"}
-          row {w="full" h=22 pl=12 pr=12 gap=8 align="center" fill="surface-1" help="400 tok/s · claude-opus · 29 k lus · 100 générés · lit 150 k tok/s · 1er token 100 ms"}
-            text "Requête #3" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" noWrap=true}
-            text "400 tok/s · claude-opus · 29 k lus · 100 générés · lit 150 k tok/s · 1er token 100 ms" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" truncate=true shrink=true minW=0 grow=1}
-            row {w=52 justify="end" align="center" shrink=false}
-              text "900 ms" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-faint" noWrap=true}
-            box {w=36 shrink=false}
+          col {key="request-step:m3:1800000020100" role="button" focusable=true w="full" px=12 py=4 gap=1 fill="surface-1" cursor="pointer" hover="surface-hover" label="Requête 3, 400 tok/s · 900 ms, 1er token 100 ms · lit 150 k tok/s · 29 k lus · 100 générés" help="Ouvrir la fiche : réglages, arrêt, cache, machine" selected=false onPress}
+            row {w="full" gap=6 align="center"}
+              icon "chevron-right" {size=11 color="icon-weak"}
+              text "Requête #3" {size=11 weight="medium" lineHeight=14 tracking=0.02 color="text-chrome" noWrap=true}
+              spacer
+              text "400 tok/s · 900 ms" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-chrome" noWrap=true}
+            text "1er token 100 ms · lit 150 k tok/s · 29 k lus · 100 générés" {size=11 weight="regular" lineHeight=14 tracking=0.02 tabular=true color="text-muted" w="full" wrap=true}
           frame {key="rec-c5" role="button" focusable=true w="full" h=28 hover="surface-hover" press="surface-press" cursor="pointer" onHover hoverTransition=0.18 selected=false label="Outil edit, /repo/src/a.ts, Réussi, 300 ms" help="Outil · Réussi — clic : inspecter · Entrée : détail complet" onKey onPress}
             box {h=0.5 fill="border-weak"}
             row {pl=12 pr=12 gap=8 align="center"}

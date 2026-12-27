@@ -66,8 +66,8 @@ describe("Rune header button", () => {
 describe("Rune trajectory panel", () => {
   it("shows a status in words, not only colour", async () => {
     const t = texts((await mounted()).panel());
-    expect(t.slice(3, 7)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
-    expect(t).toContain("build · claude-opus · 75 k lus · 1.8 k générés · $0.083");
+    expect(t.slice(2, 6)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
+    expect(t).toContain("build · 75 k lus · 1.8 k générés · $0.083");
   });
 
   it("groups the ledger by turn with the user prompt as heading", async () => {
@@ -537,27 +537,40 @@ describe("Model speed", () => {
     };
   };
 
-  it("shows the latest request's writing and reading speed above the frieze", async () => {
+  it("shows writing, reading and first token of the latest request above the frieze", async () => {
     const m = await mounted();
     const card = texts(byKey(m.panel(), "speed"));
-    expect(card).toContain("Écriture");
-    expect(card).toContain("Lecture");
-    expect(card.filter((t) => t.endsWith("tok/s")).length).toBeGreaterThan(0);
+    for (const title of ["Écriture", "Lecture", "1er token"]) expect(card).toContain(title);
+    expect(card.filter((t) => t.startsWith("tok/s")).length).toBeGreaterThan(0);
   });
 
-  it("lists the models and the machine on their own page, filtered by place", async () => {
+  it("says why a reading speed is missing instead of a bare dash", async () => {
+    const store = new TrajectoryStore();
+    replay(store, scenario());
+    for (const span of store.get(PARENT)?.spans ?? []) if (span.speed) delete span.speed.read;
+    const m = await mounted({
+      rpc: async () => ({
+        ok: true,
+        json: { output: { trace: view(store, PARENT), now: T0 + 30_000 } },
+      }),
+    });
+    expect(texts(byKey(m.panel(), "speed"))).toContain("prompt en cache");
+  });
+
+  it("keeps the averages and the machine in a sub-menu of the trace", async () => {
     const m = await mounted({ rpc: rpc() });
-    press(byKey(m.panel(), "page-models"));
+    expect(byKey(m.panel(), "page-models")).toBeUndefined();
+    expect(texts(m.panel())).not.toContain("VRAM 6.0 / 8.0 Go · 60 °C");
+    expect(m.calls.map((c) => c.method)).not.toContain("machine");
+    press(byKey(m.panel(), "open-models"));
     m.panel();
     await m.flush();
-    const page = texts(m.panel());
-    expect(page).toContain("claude-opus");
-    expect(page).toContain("VRAM 6.0 / 8.0 Go · 60 °C");
-    expect(page).toContain("Aucun modèle chargé");
-    press(byKey(m.panel(), "scope-local"));
-    expect(texts(m.panel())).not.toContain("claude-opus");
-    press(byKey(m.panel(), "page-trace"));
-    expect(byKey(m.panel(), "speed")).toBeDefined();
+    const open = texts(m.panel());
+    expect(open).toContain("claude-opus");
+    expect(open).toContain("VRAM 6.0 / 8.0 Go · 60 °C");
+    expect(open).toContain("Aucun modèle chargé");
+    press(byKey(m.panel(), "open-models"));
+    expect(texts(m.panel())).not.toContain("VRAM 6.0 / 8.0 Go · 60 °C");
   });
 });
 
@@ -579,6 +592,8 @@ describe("Session export", () => {
             : { data: [{}], cursor: { next: "p2" } },
     });
     press(byKey(m.panel(), "observabilite-export"));
+    expect(byKey(m.panel(), "export-dataset").props.disabled).toBe(true);
+    press(byKey(m.panel(), "export-full"));
     await m.flush();
     expect(steps).toEqual(["start", "messages", "messages", "end"]);
     expect(m.toasts).toEqual([["Session exportée", "/tmp/x.json"]]);

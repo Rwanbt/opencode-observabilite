@@ -47,14 +47,7 @@ const OVERVIEW_MS = 5000;
 const PAGES = [
   { id: "trace", label: "Trace" },
   { id: "analysis", label: "Analyse" },
-  { id: "models", label: "Modèles" },
 ];
-const SCOPES = [
-  { id: "all", label: "Tous", test: () => true },
-  { id: "local", label: "Local", test: (m) => m.local === true },
-  { id: "cloud", label: "Cloud", test: (m) => m.local === false },
-];
-
 // Canonical Desktop icons, as in Context's CAT_ICON.
 const CAT_ICON = {
   shell: "console",
@@ -233,14 +226,13 @@ module.exports = plugin.defineWindow((ctx) => {
     tab: undefined,
     wrap: true,
     page: "trace",
-    scope: "all",
-    // Sub-menus opened by the user, on the Analyse and Modèles pages.
+    // Sub-menus opened by the user.
     open: new Set(),
     request: undefined,
     other: undefined,
   };
   let insights = { next: 0 };
-  // This session's models and the local machine, read only while the Models page is shown.
+  // This session's models and the local machine, read only while their sub-menu is open.
   let overview = { next: 0 };
   let exporting;
   // Full inputs and outputs fetched on demand, by "session\nspan".
@@ -366,84 +358,85 @@ module.exports = plugin.defineWindow((ctx) => {
     return entry;
   }
 
-  function modelsPage(s, width) {
-    const data = readOverview(s);
-    const out = [];
-    const scope = SCOPES.find((x) => x.id === view.scope) || SCOPES[0];
-    // The machine matters only for the local models this session actually used.
-    const local = new Set((data.models || []).filter((m) => m.local).map((m) => m.providerID));
-    if (local.size)
-      out.push(
-        speed.machineCard(
-          data.machine && {
-            ...data.machine,
-            servers: data.machine.servers.filter((x) => x.providers.some((p) => local.has(p))),
-          },
-          width,
-          data.machineFailed,
-        ),
-      );
-    out.push(
-      sectionHeader(
-        ui.text("Modèles de cette session", { ...SUB, color: "text-muted" }),
-        ui.row(
-          { gap: 2 },
-          SCOPES.map((x) =>
-            modeBtn(
-              `scope-${x.id}`,
-              x.label,
-              view.scope === x.id,
-              () => {
-                view.scope = x.id;
-                fire();
-              },
-              `Modèles : ${x.label}`,
-            ),
-          ),
-        ),
-        undefined,
-        width < 380,
-      ),
+  /** Under the speed card: each model of the session and its subagents, and the machine. */
+  function modelDetails(s, width) {
+    const open = view.open.has("models");
+    const header = ui.row(
+      {
+        key: "open-models",
+        role: "button",
+        focusable: true,
+        w: "full",
+        h: 24,
+        gap: 6,
+        align: "center",
+        radius: 3,
+        cursor: "pointer",
+        hover: "surface-hover",
+        label: open ? "Masquer les moyennes et la machine" : "Moyennes par modèle et machine",
+        onPress: () => {
+          if (open) view.open.delete("models");
+          else view.open.add("models");
+          overview.next = 0;
+          fire();
+        },
+      },
+      [
+        ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
+        ui.text("Moyennes par modèle et machine", {
+          ...SUB,
+          color: "text-muted",
+          truncate: true,
+          shrink: true,
+          minW: 0,
+        }),
+      ],
     );
-    const models = (data.models || []).filter(scope.test);
+    if (!open) return header;
+    const data = readOverview(s);
+    const inner = width - 22;
+    const models = data.models || [];
     const best =
       Math.max(0, ...models.map((m) => (m.writeMs ? m.writeTokens / m.writeMs : 0))) * 1000;
     const money = (n) => ctx.GetService("I18n").Number(n, { style: "currency" });
-    for (const m of models) {
-      const id = `model-${m.providerID}/${m.model}`;
-      out.push(
-        speed.modelCard(m, best, width, count, money, view.open.has(id), () => {
-          if (view.open.has(id)) view.open.delete(id);
-          else view.open.add(id);
-          fire();
+    const note = (text, color = "text-muted") =>
+      ui.text(text, { ...MICRO, color, w: inner, wrap: true });
+    // The machine matters only for the local models this session actually used.
+    const local = new Set(models.filter((m) => m.local).map((m) => m.providerID));
+    return ui.col(
+      { w: "full", gap: 8 },
+      compact([
+        header,
+        ...models.map((m) => {
+          const id = `model-${m.providerID}/${m.model}`;
+          return speed.modelCard(m, best, inner, count, money, view.open.has(id), () => {
+            if (view.open.has(id)) view.open.delete(id);
+            else view.open.add(id);
+            fire();
+          });
         }),
-      );
-    }
-    if (data.failed && models.length)
-      out.push(
-        ui.text("Actualisation impossible : dernières statistiques reçues.", {
-          ...MICRO,
-          color: "status-warning",
-          w: "full",
-          wrap: true,
-        }),
-      );
-    if (!models.length)
-      out.push(
-        statusCard("models-empty", [
-          ui.text(
+        !models.length &&
+          note(
             data.failed
               ? "Statistiques indisponibles : rechargez le service OpenCode."
-              : data.models?.length
-                ? `Aucun modèle ${scope.label.toLowerCase()} mesuré pour l’instant.`
-                : data.models
-                  ? "Aucune mesure pour l’instant : elles commencent à la prochaine réponse d’un modèle."
-                  : "Lecture des statistiques…",
-            { ...SUB, color: "text-muted", wrap: true, textAlign: "center" },
+              : data.models
+                ? "Aucune mesure pour l’instant : elles commencent à la prochaine réponse."
+                : "Lecture des statistiques…",
           ),
-        ]),
-      );
-    return out;
+        local.size > 0 &&
+          speed.machineCard(
+            data.machine && {
+              ...data.machine,
+              servers: data.machine.servers.filter((x) => x.providers.some((p) => local.has(p))),
+            },
+            inner,
+            data.machineFailed,
+          ),
+        data.failed &&
+          models.length > 0 &&
+          note("Actualisation impossible : dernières statistiques reçues.", "status-warning"),
+      ]),
+    );
   }
 
   async function callPlugin(s, method, input, timeout = 30) {
@@ -490,27 +483,21 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function analysisNodes(s, width, pal) {
-    return analysis.analysisPage(
-      {
-        width,
-        view,
-        fire,
-        count,
-        ms,
-        money: (n) => ctx.GetService("I18n").Number(n, { style: "currency" }),
-        pal,
-        color: (category) => palette.cat(pal, category).dotHex,
-        refresh: () => {
-          insights.next = 0;
-          fire();
-        },
-        exportFull: () => startExport(s),
-        convert: (format) => task.defer(() => convert(s, format)),
-      },
-      readAnalysis(s),
-    );
-  }
+  const money = (n) => ctx.GetService("I18n").Number(n, { style: "currency" });
+  const analysisEnv = (width, pal) => ({
+    width,
+    view,
+    fire,
+    count,
+    ms,
+    money,
+    pal,
+    color: (category) => palette.cat(pal, category).dotHex,
+    refresh: () => {
+      insights.next = 0;
+      fire();
+    },
+  });
 
   /** Pressing the verdict already given removes it. */
   function rate(s, sessionId, span, rating) {
@@ -653,7 +640,6 @@ module.exports = plugin.defineWindow((ctx) => {
             selected: active,
             onPress: () => {
               view.page = p.id;
-              overview.next = 0;
               insights.next = 0;
               fire();
             },
@@ -845,32 +831,6 @@ module.exports = plugin.defineWindow((ctx) => {
             }),
         ]),
       ),
-      ui.row(
-        {
-          key: "observabilite-read",
-          role: "button",
-          focusable: true,
-          h: 24,
-          px: 7,
-          center: true,
-          radius: 4,
-          hover: "surface-hover",
-          hoverTransition: 0.18,
-          label: "Actualiser la trace",
-          help: "Actualiser la trace",
-          onPress: () => {
-            read(s, true);
-            fire();
-          },
-        },
-        [
-          ui.text(entry.busy ? "Patientez…" : "Actualiser", {
-            size: 11,
-            color: "text-faint",
-            noWrap: true,
-          }),
-        ],
-      ),
     ]);
     // Rail: where the time went, by category, like Context's share bar.
     const by = new Map();
@@ -909,14 +869,13 @@ module.exports = plugin.defineWindow((ctx) => {
     const meta = ui.text(
       compact([
         trace.agent,
-        trace.model,
         `${count(tk.input + tk.cacheRead + tk.cacheWrite)} lus`,
         `${count(tk.output + tk.reasoning)} générés`,
         trace.totals.cost > 0
           ? ctx.GetService("I18n").Number(trace.totals.cost, { style: "currency" })
           : undefined,
       ]).join(" · "),
-      { ...MICRO, tabular: true, color: "text-faint", truncate: true, shrink: true, minW: 0 },
+      { ...MICRO, tabular: true, color: "text-muted", truncate: true, shrink: true, minW: 0 },
     );
     const foot = ui.row({ w: "full", align: "center", gap: 8 }, [
       ui.row({ grow: 1, shrink: true, minW: 0 }, [meta]),
@@ -931,9 +890,15 @@ module.exports = plugin.defineWindow((ctx) => {
           radius: 4,
           hover: "surface-hover",
           hoverTransition: 0.18,
-          label: "Exporter la session et ses traces en JSON",
-          help: "Exporter la session et ses traces en JSON (dossier Téléchargements)",
-          onPress: () => startExport(s),
+          label: "Exporter la session",
+          help: "Exporter : session complète, réponses notées ou OpenTelemetry",
+          selected: view.open.has("export"),
+          fill: view.open.has("export") ? "surface-2" : undefined,
+          onPress: () => {
+            if (view.open.has("export")) view.open.delete("export");
+            else view.open.add("export");
+            fire();
+          },
         },
         [
           ui.text(exporting === s.id ? "Export…" : "Exporter", {
@@ -944,7 +909,17 @@ module.exports = plugin.defineWindow((ctx) => {
         ],
       ),
     ]);
-    return ui.col({ key: "u-head", w: "full", gap: 8 }, [headTop, rail, foot]);
+    const ratings = { good: 0, bad: 0 };
+    for (const t of [trace, ...(trace.children || [])])
+      for (const x of t.spans) if (x.rating) ratings[x.rating]++;
+    const exports =
+      view.open.has("export") &&
+      analysis.exportMenu(width, ratings, {
+        full: () => startExport(s),
+        dataset: () => task.defer(() => convert(s, "dataset")),
+        otlp: () => task.defer(() => convert(s, "otlp")),
+      });
+    return ui.col({ key: "u-head", w: "full", gap: 8 }, compact([headTop, rail, foot, exports]));
   }
 
   // ---------------------------------------------------------------- 2. timeline tray
@@ -1904,50 +1879,90 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
-  function requestRow(step, index, now) {
+  /** What the journal knows of a request, over what its span already says. */
+  function requestRecord(s, step) {
     const t = step.tokens;
-    const bits = compact([
-      step.speed?.write && speed.tps(step.speed.write),
-      step.name,
-      t && `${count(t.input + t.cacheRead + t.cacheWrite)} lus`,
-      t && `${count(t.output + t.reasoning)} générés`,
-      step.speed?.read && `lit ${speed.tps(step.speed.read)}`,
-      step.firstToken && `1er token ${ms(step.firstToken - step.start)}`,
-    ]);
-    return ui.row(
-      {
-        w: "full",
-        h: 22,
-        pl: 12,
-        pr: 12,
-        gap: 8,
-        align: "center",
-        fill: "surface-1",
-        help: bits.join(" · "),
-      },
-      [
-        ui.text(`Requête #${index}`, { ...MICRO, color: "text-muted", noWrap: true }),
-        ui.text(bits.join(" · "), {
-          ...MICRO,
-          tabular: true,
-          color: "text-faint",
-          truncate: true,
-          shrink: true,
-          minW: 0,
-          grow: 1,
-        }),
-        rText(step.status === "running" ? "…" : ms(dur(step, now)), 52, {
-          ...MICRO,
-          tabular: true,
-          color: step.status === "error" ? "status-danger" : "text-faint",
-          noWrap: true,
-        }),
-        ui.box({ w: 36, shrink: false }),
-      ],
-    );
+    const prompt = t ? t.input + t.cacheRead + t.cacheWrite : 0;
+    const id = step.id.split(":")[1];
+    const logged = readAnalysis(s).analysis?.requests.find((r) => r.id === id);
+    return {
+      id: step.id,
+      model: step.name,
+      providerID: step.providerID,
+      prompt,
+      cached: prompt ? t.cacheRead / prompt : 0,
+      output: t ? t.output + t.reasoning : 0,
+      finish: step.detail,
+      ...(logged && { ...logged, id: step.id }),
+    };
   }
 
-  function ledger(list, trace, pal, now, width) {
+  function requestRow(s, step, index, now, width, pal) {
+    const t = step.tokens;
+    const open = view.request === step.id;
+    const first = step.firstToken && step.firstToken - step.start;
+    const top = compact([
+      step.speed?.write && speed.tps(step.speed.write),
+      step.status === "running" ? "en cours" : ms(dur(step, now)),
+    ]).join(" · ");
+    const bottom = compact([
+      first && `1er token ${ms(first)}`,
+      step.speed?.read && `lit ${speed.tps(step.speed.read)}`,
+      t && `${count(t.input + t.cacheRead + t.cacheWrite)} lus`,
+      t && `${count(t.output + t.reasoning)} générés`,
+    ]).join(" · ");
+    const line = ui.col(
+      {
+        key: `request-${step.id}`,
+        role: "button",
+        focusable: true,
+        w: "full",
+        px: 12,
+        py: 4,
+        gap: 1,
+        fill: "surface-1",
+        cursor: "pointer",
+        hover: "surface-hover",
+        label: `Requête ${index}, ${top}, ${bottom}`,
+        help: open ? "Fermer la fiche" : "Ouvrir la fiche : réglages, arrêt, cache, machine",
+        selected: open,
+        onPress: () => {
+          view.request = open ? undefined : step.id;
+          insights.next = 0;
+          fire();
+        },
+      },
+      [
+        ui.row({ w: "full", gap: 6, align: "center" }, [
+          ui.icon(open ? "chevron-down" : "chevron-right", { size: 11, color: "icon-weak" }),
+          ui.text(`Requête #${index}`, {
+            ...MICRO,
+            weight: "medium",
+            color: "text-chrome",
+            noWrap: true,
+          }),
+          ui.spacer(),
+          ui.text(top, {
+            ...MICRO,
+            tabular: true,
+            color: step.status === "error" ? "status-danger" : "text-chrome",
+            noWrap: true,
+          }),
+        ]),
+        ui.text(bottom, { ...MICRO, tabular: true, color: "text-muted", w: "full", wrap: true }),
+      ],
+    );
+    if (!open) return [line];
+    const inner = width - 24;
+    return [
+      line,
+      ui.col({ w: "full", px: 12, pt: 4, fill: "surface-1" }, [
+        analysis.requestCard(analysisEnv(width, pal), requestRecord(s, step), inner),
+      ]),
+    ];
+  }
+
+  function ledger(s, list, trace, pal, now, width) {
     const out = [];
     const steps = trace.spans.filter((x) => x.kind === "step");
     const turnFilters = ui.row({ gap: 2, wrap: true, justify: "end", shrink: true, minW: 0 }, [
@@ -2051,7 +2066,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (step && step !== lastStep) {
           lastStep = step;
           if (items.length) items.push(ui.box(DIVIDER_STRONG));
-          items.push(requestRow(step, steps.indexOf(step) + 1, now));
+          items.push(...requestRow(s, step, steps.indexOf(step) + 1, now, width, pal));
         }
         const firstRow = items.length === 0;
         const lastRow = i === rows.length - 1;
@@ -2339,8 +2354,8 @@ module.exports = plugin.defineWindow((ctx) => {
       const padX = width < 380 ? 14 : 20;
       const innerW = Math.max(210, Math.floor(width - padX * 2));
       const body = [pageTabs()];
-      if (view.page === "models") body.push(...modelsPage(s, innerW));
-      else if (view.page === "analysis") body.push(...analysisNodes(s, innerW, pal));
+      if (view.page === "analysis")
+        body.push(...analysis.analysisPage(analysisEnv(innerW, pal), readAnalysis(s)));
       else if (!trace) {
         if (entry.failed)
           body.push(
@@ -2419,9 +2434,9 @@ module.exports = plugin.defineWindow((ctx) => {
               ],
             ),
           );
-        body.push(speed.speedCard(trace, now, innerW));
+        body.push(speed.speedCard(trace, now, innerW, modelDetails(s, innerW)));
         body.push(...frise(trace, pal, innerW, now, list));
-        body.push(...ledger(list, trace, pal, now, innerW));
+        body.push(...ledger(s, list, trace, pal, now, innerW));
       }
       return ui.col(
         {

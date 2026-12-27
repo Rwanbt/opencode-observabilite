@@ -218,13 +218,6 @@ function requestCard(env, r, inner) {
     ["Modèle", [r.providerID, r.model].filter(Boolean).join("/")],
     ["Réglage", [r.agent, r.variant].filter(Boolean).join(" · ")],
     ["Arrêt", r.finish ? FINISH[r.finish] || r.finish : undefined],
-    ["1er token", r.ttft === undefined ? undefined : env.ms(r.ttft)],
-    [
-      "Vitesses",
-      [r.write && `écrit ${speed.tps(r.write)}`, r.read && `lit ${speed.tps(r.read)}`]
-        .filter(Boolean)
-        .join(" · "),
-    ],
     [
       "Tokens",
       `${env.count(r.prompt)} lus (${Math.round(r.cached * 100)} % en cache) · ${env.count(r.output)} générés`,
@@ -280,42 +273,6 @@ function requestCard(env, r, inner) {
         ),
     ].filter(Boolean),
   );
-}
-
-function requestsSection(env, requests) {
-  const cut = requests.filter((r) => r.cut).length;
-  const summary = `${plural(requests.length, "récente")}${cut ? ` · ${plural(cut, "coupée")}` : ""}`;
-  return section(env, "requests", "Requêtes", summary, () => {
-    const inner = env.width - 22;
-    return [
-      paragraph("Touchez une requête pour sa fiche : réglages, machine, courbes du GPU.", inner),
-      ...[...requests].reverse().flatMap((r) => {
-        const open = env.view.request === r.id;
-        return [
-          press(
-            `request-${r.id}`,
-            `Requête ${r.n}, ${r.model}${r.cut ? ", coupée" : ""}`,
-            () => {
-              env.view.request = open ? undefined : r.id;
-              env.fire();
-            },
-            [
-              text(`#${r.n}`, { tabular: true, color: "text-muted", noWrap: true }),
-              cell(r.model, { grow: 1 }),
-              (r.cut || r.cacheLost) &&
-                text(r.cut ? "coupée" : "cache perdu", {
-                  color: r.cut ? "status-danger" : "status-warning",
-                  noWrap: true,
-                }),
-              right(r.write ? speed.tps(r.write) : "—", 66, { color: "text-chrome" }),
-            ].filter(Boolean),
-            { w: inner },
-          ),
-          ...(open ? [requestCard(env, r, inner)] : []),
-        ];
-      }),
-    ];
-  });
 }
 
 function compareSection(env, compare) {
@@ -374,49 +331,7 @@ function compareSection(env, compare) {
   });
 }
 
-function exportSection(env, ratings) {
-  const rated = ratings.good + ratings.bad;
-  return section(env, "export", "Exporter", "JSON, JSONL, OpenTelemetry", () => {
-    const inner = env.width - 22;
-    const item = (key, title, note, onPress, disabled) =>
-      ui.col({ key: `row-${key}`, w: inner, gap: 1 }, [
-        press(
-          key,
-          title,
-          disabled ? undefined : onPress,
-          [cell(title, { ...SUB, color: disabled ? "text-faint" : "text-chrome", grow: 1 })],
-          { w: inner, disabled, cursor: disabled ? "default" : "pointer" },
-        ),
-        paragraph(note, inner),
-      ]);
-    return [
-      item(
-        "export-full",
-        "Session complète (JSON)",
-        "Conversation entière et traces.",
-        env.exportFull,
-      ),
-      item(
-        "export-dataset",
-        "Réponses notées (JSONL)",
-        rated
-          ? `${plural(ratings.good, "bonne")}, ${plural(ratings.bad, "mauvaise")} : pour évaluer ou entraîner un modèle.`
-          : "Notez d’abord une réponse depuis la page Trace.",
-        () => env.convert("dataset"),
-        !rated,
-      ),
-      item(
-        "export-otlp",
-        "OpenTelemetry (JSON)",
-        "Durées et tokens seulement, sans le contenu : pour Phoenix, Langfuse…",
-        () => env.convert("otlp"),
-      ),
-      paragraph("Fichiers écrits dans Téléchargements. Relisez-les avant de les partager.", inner),
-    ];
-  });
-}
-
-/** `env`: width, view, fire, refresh, count, ms, money, pal, color, exportFull, convert. */
+/** `env`: width, view, fire, refresh, count, ms, money, pal, color. */
 function analysisPage(env, data) {
   const status = (value) =>
     ui.col({ key: "analysis-empty", ...CARD, py: 24, align: "center" }, [
@@ -437,9 +352,7 @@ function analysisPage(env, data) {
     alertsCard(env, analysis.alerts),
     analysis.context && contextSection(env, analysis.context),
     toolsSection(env, analysis.tools),
-    requestsSection(env, analysis.requests),
     compareSection(env, data.compare),
-    exportSection(env, analysis.ratings),
     data.failed &&
       paragraph("Actualisation impossible : dernière analyse reçue.", env.width, {
         color: "status-warning",
@@ -447,4 +360,40 @@ function analysisPage(env, data) {
   ].filter(Boolean);
 }
 
-module.exports = { analysisPage };
+/** The three files a session can be written to; `ratings` counts the verdicts given. */
+function exportMenu(width, ratings, actions) {
+  const inner = width - 22;
+  const rated = ratings.good + ratings.bad;
+  const item = (key, title, note, onPress, disabled) =>
+    ui.col({ key: `row-${key}`, w: inner, gap: 1 }, [
+      press(
+        key,
+        title,
+        disabled ? undefined : onPress,
+        [cell(title, { ...SUB, color: disabled ? "text-faint" : "text-chrome", grow: 1 })],
+        { w: inner, disabled, cursor: disabled ? "default" : "pointer" },
+      ),
+      paragraph(note, inner),
+    ]);
+  return ui.col({ key: "export-menu", ...CARD }, [
+    item("export-full", "Session complète (JSON)", "Conversation entière et traces.", actions.full),
+    item(
+      "export-dataset",
+      "Réponses notées (JSONL)",
+      rated
+        ? `${plural(ratings.good, "bonne")}, ${plural(ratings.bad, "mauvaise")} : pour évaluer ou entraîner un modèle.`
+        : "Notez d’abord une réponse : ouvrez-la dans la chronologie.",
+      actions.dataset,
+      !rated,
+    ),
+    item(
+      "export-otlp",
+      "OpenTelemetry (JSON)",
+      "Durées et tokens seulement, sans le contenu : pour Phoenix, Langfuse…",
+      actions.otlp,
+    ),
+    paragraph("Écrits dans Téléchargements. Relisez-les avant de les partager.", inner),
+  ]);
+}
+
+module.exports = { analysisPage, exportMenu, requestCard };

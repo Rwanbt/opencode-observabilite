@@ -5,9 +5,11 @@ import {
   FULL,
   MAX_SPANS,
   preview,
+  type Trace,
   TrajectoryStore,
   view,
 } from "../src/trajectory.js";
+import { replay, scenario } from "./fixtures/scenario.js";
 
 const ev = (type: string, created: number, data: Record<string, unknown>) => ({
   type,
@@ -90,6 +92,21 @@ function run() {
   for (const e of events) store.apply(e);
   return store;
 }
+
+describe("traces saved without speeds", () => {
+  it("computes them, and the totals per model, from the saved timestamps", () => {
+    const old = new TrajectoryStore();
+    replay(old, scenario());
+    const saved = structuredClone(old.get(S)) as Trace;
+    delete saved.models;
+    for (const span of saved.spans) delete span.speed;
+    const store = new TrajectoryStore();
+    store.load(saved);
+    const step = store.get(S)?.spans.find((x) => x.kind === "step");
+    expect(step?.speed?.ttft).toBe(100);
+    expect(Object.values(store.get(S)?.models ?? {})[0].requests).toBe(3);
+  });
+});
 
 describe("TrajectoryStore", () => {
   it("builds steps, tools, durations and totals", () => {

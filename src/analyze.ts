@@ -328,7 +328,7 @@ function alerts(a: Omit<Analysis, "alerts">, all: Call[], offloaded: boolean): A
     out.push({
       level: "warn",
       title: `Cache perdu ${lost.length} fois`,
-      detail: `Requête #${lost.at(-1)!.n} : ${lost.at(-1)!.cacheLost}.`,
+      detail: `Dernière cause : ${lost.at(-1)!.cacheLost}.`,
     });
   const c = a.context;
   if (c?.limit && c.prompt / c.limit > 0.85)
