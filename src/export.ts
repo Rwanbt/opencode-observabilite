@@ -19,6 +19,26 @@ export function downloadsDirectory(env = process.env): string {
 
 type Open = { path: string; messages: number };
 
+/** A new file in the downloads folder, named after the session. */
+export function downloadPath(
+  title: unknown,
+  kind: string,
+  extension: string,
+  env = process.env,
+): string {
+  const dir = downloadsDirectory(env);
+  mkdirSync(dir, { recursive: true });
+  const slug = redact(String(title ?? "session"))
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  return join(dir, `${slug || "session"}-${kind}-${stamp}.${extension}`);
+}
+
 export function exporter() {
   const open = new Map<string, Open>();
   const get = (path: string) => {
@@ -28,18 +48,8 @@ export function exporter() {
   };
   return {
     start(info: unknown, env = process.env): string {
-      const dir = downloadsDirectory(env);
-      mkdirSync(dir, { recursive: true });
-      const title = String((info as { title?: unknown } | undefined)?.title ?? "session");
-      const slug = redact(title)
-        .normalize("NFD")
-        .replace(/\p{Diacritic}/gu, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 60);
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const path = join(dir, `${slug || "session"}-observabilite-${stamp}.json`);
+      const title = (info as { title?: unknown } | undefined)?.title;
+      const path = downloadPath(title, "observabilite", "json", env);
       writeFileSync(
         path,
         `{"format":"opencode-observabilite/1","exportedAt":"${new Date().toISOString()}","info":${JSON.stringify(sanitize(info ?? {}))},"messages":[`,

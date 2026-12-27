@@ -60,11 +60,29 @@ export type Span = {
   local?: boolean;
   context?: number;
   speed?: Speed;
+  /** Calls a tool made itself, such as those of a script. */
+  inner?: InnerCall[];
+  /** The user's verdict on an answer. */
+  rating?: Rating;
   /** Characters streamed so far by a running step, for a live estimate. */
   liveChars?: number;
   /** Fragments received: a provider that sends one per block gives no live speed. */
   liveFragments?: number;
 };
+
+export type InnerCall = { name: string; status: SpanStatus; detail: string };
+export type Rating = "good" | "bad";
+const MAX_INNER = 60;
+
+function innerCalls(metadata: unknown): InnerCall[] | undefined {
+  const calls = (metadata as { toolCalls?: unknown } | undefined)?.toolCalls;
+  if (!Array.isArray(calls) || !calls.length) return undefined;
+  return calls.slice(0, MAX_INNER).map((c) => ({
+    name: String(c?.tool ?? "outil"),
+    status: c?.status === "error" ? "error" : c?.status === "running" ? "stopped" : "ok",
+    detail: summarizeInput(String(c?.tool), c?.input),
+  }));
+}
 
 export type Trace = {
   version: 1;
@@ -329,6 +347,22 @@ export class TrajectoryStore {
       if (saved?.sessionId === sessionId) this.load(saved);
     }
     return this.traces.get(sessionId);
+  }
+
+  /** Keeps the user's verdict on an answer; no verdict removes it. */
+  rate(sessionId: string, spanId: string, rating: Rating | undefined, at = Date.now()): boolean {
+    const trace = this.get(sessionId);
+    const span = trace && this.find(trace, spanId);
+    if (!trace || span?.kind !== "text") return false;
+    span.rating = rating;
+    this.onRecord?.(sessionId, {
+      type: "observability.rating",
+      created: at,
+      data: { sessionID: sessionId, spanId, rating: rating ?? null },
+    });
+    trace.updatedAt = Math.max(at, trace.updatedAt + 1);
+    this.onChange?.(trace);
+    return true;
   }
 
   /** What a request sends the model, recorded each time it changes. */
@@ -774,13 +808,18 @@ export class TrajectoryStore {
       case "session.tool.success": {
         const span = this.find(trace, str(d.id) ?? "");
         this.captureInto(sid, span, "output", d.content);
-        this.close(span, at, "ok");
+        if (span) span.inner = innerCalls(d.metadata);
+        // A script that threw still reports success as a tool: it did not do its job.
+        const threw = !!(d.metadata as { error?: unknown } | undefined)?.error;
+        if (threw && span && span.status !== "error") trace.totals.errors++;
+        this.close(span, at, threw ? "error" : "ok");
         this.toolNames.delete(str(d.id) ?? "");
         return true;
       }
       case "session.tool.failed": {
         const span = this.find(trace, str(d.id) ?? "");
         this.captureInto(sid, span, "output", d.content);
+        if (span) span.inner = innerCalls(d.metadata);
         if (span && span.status !== "error") trace.totals.errors++;
         const message = (d.error as { message?: string } | undefined)?.message;
         this.close(span, at, "error", message);

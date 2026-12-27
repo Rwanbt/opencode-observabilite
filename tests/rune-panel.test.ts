@@ -66,7 +66,7 @@ describe("Rune header button", () => {
 describe("Rune trajectory panel", () => {
   it("shows a status in words, not only colour", async () => {
     const t = texts((await mounted()).panel());
-    expect(t.slice(2, 6)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
+    expect(t.slice(3, 7)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
     expect(t).toContain("build · claude-opus · 75 k lus · 1.8 k générés · $0.083");
   });
 

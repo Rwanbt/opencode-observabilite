@@ -5,15 +5,18 @@
  * OpenCode sets the plugin up once per project location, while every instance receives the
  * events of every session: the instances of a process share one store.
  */
-import { statSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
-import { exporter } from "./export.js";
-import { appendJournal, readJournal } from "./journal.js";
+import { analyze, type Entry, summarize } from "./analyze.js";
+import { dataset, otlp } from "./convert.js";
+import { downloadPath, exporter } from "./export.js";
+import { appendJournal, journalPath, readJournal } from "./journal.js";
 import { mergeStats } from "./metrics.js";
 import {
   debouncedDetailWriter,
   debouncedWriter,
+  listTraces,
   migrateLegacy,
   readDetails,
   readTrace,
@@ -21,14 +24,33 @@ import {
   sanitizeFolder,
   traceDirectory,
 } from "./persist.js";
-import { addSecret, learnSecrets } from "./redact.js";
+import { addSecret, learnSecrets, redact } from "./redact.js";
 import { ObservabiliteRpc, type StatsOutput } from "./rpc.js";
-import { isLocalUrl, probeMachine } from "./runtime.js";
+import { gpuSampler, isLocalUrl, probeMachine } from "./runtime.js";
 import { type BusEvent, type ModelInfo, promptText, TrajectoryStore, view } from "./trajectory.js";
 
 export function toJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
+
+function entries(dir: string, sessionId: string): Entry[] {
+  return readJournal(dir, sessionId).flatMap((line) => {
+    try {
+      return [JSON.parse(line) as Entry];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const size = (path: string) => {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+};
+const COMPARED = 15;
 
 function createShared(dir: string) {
   migrateLegacy();
@@ -50,10 +72,12 @@ function createShared(dir: string) {
     }
   };
   const exports = exporter();
+  const gpu = gpuSampler();
+  const analyses = new Map<string, { key: string; value: ReturnType<typeof analyze> }>();
   const models = new Map<string, ModelInfo>();
   const localProviders = new Map<string, string>();
   store.modelInfo = (providerID, modelID) => models.get(`${providerID}/${modelID}`);
-  return { dir, store, writer, details, models, localProviders, exports, users: 0 };
+  return { dir, store, writer, details, models, localProviders, exports, gpu, analyses, users: 0 };
 }
 
 type Shared = ReturnType<typeof createShared>;
@@ -139,6 +163,54 @@ export const ObservabilitePlugin = Plugin.define({
         ),
       );
 
+    const family = (sessionID: string) => [
+      sessionID,
+      ...store.children(sessionID).map((c) => c.sessionId),
+    ];
+
+    /** Recomputed only when a journal grew. */
+    const analysis = (sessionID: string) => {
+      const ids = family(sessionID);
+      const key = ids.map((id) => `${id}:${size(journalPath(dir, id))}`).join();
+      const cached = shared.analyses.get(sessionID);
+      if (cached?.key === key) return cached.value;
+      const [main, ...subagents] = ids.map((id) => entries(dir, id));
+      const value = analyze(main, store.get(sessionID), subagents);
+      shared.analyses.clear();
+      shared.analyses.set(sessionID, { key, value });
+      return value;
+    };
+
+    /** The GPU curves of a local request, and what served it, kept for later comparison. */
+    const measureLocal = (type: string, data: Record<string, unknown>) => {
+      const sessionID = String(data.sessionID);
+      if (type === "session.step.started") {
+        const provider = (data.model as { providerID?: string } | undefined)?.providerID;
+        if (provider && shared.localProviders.has(provider)) shared.gpu.start(sessionID);
+        return;
+      }
+      if (type !== "session.step.ended" && type !== "session.step.failed") return;
+      const span = [...(store.get(sessionID)?.spans ?? [])]
+        .reverse()
+        .find((s) => s.kind === "step");
+      if (!span?.local) return;
+      const samples = shared.gpu.stop(sessionID);
+      void probeMachine(shared.localProviders)
+        .then((machine) =>
+          appendJournal(dir, sessionID, {
+            type: "observability.environment",
+            created: Date.now(),
+            data: {
+              sessionID,
+              assistantMessageID: data.assistantMessageID,
+              ...machine,
+              samples,
+            },
+          }),
+        )
+        .catch((error) => console.warn("[opencode-observabilite] machine read failed", error));
+    };
+
     await ctx.rpc.register(ObservabiliteRpc, {
       stats: async () => toJson({ ...stats, sessions: store.traces.size }),
       // OpenCode encodes RPC output as strict JSON, which rejects undefined fields.
@@ -182,6 +254,38 @@ export const ObservabilitePlugin = Plugin.define({
         await refreshModels();
         return toJson(await probeMachine(shared.localProviders));
       },
+      analyze: async (input) => toJson(analysis(input.sessionID)),
+      rate: async (input) => ({
+        saved: store.rate(input.sessionID, input.spanId, input.rating),
+      }),
+      compare: async (input) => {
+        const current = store.get(input.sessionID);
+        const other = input.other ? store.get(input.other) : undefined;
+        return toJson({
+          current: current && summarize(current),
+          other: other && summarize(other),
+          sessions: listTraces(dir, COMPARED + 1)
+            .filter((t) => t.sessionId !== input.sessionID)
+            .slice(0, COMPARED)
+            .map((t) => ({ id: t.sessionId, title: t.title, updatedAt: t.updatedAt })),
+        });
+      },
+      convert: async (input) => {
+        const journals = family(input.sessionID).map((id) => ({
+          sessionID: id,
+          entries: entries(dir, id),
+        }));
+        const title = store.get(input.sessionID)?.title;
+        if (input.format === "otlp") {
+          const path = downloadPath(title, "otel", "json");
+          writeFileSync(path, redact(JSON.stringify(otlp(journals))), { mode: 0o600 });
+          return { path };
+        }
+        const lines = journals.flatMap((j) => dataset(j.entries));
+        const path = downloadPath(title, "exemples", "jsonl");
+        writeFileSync(path, lines.map((l) => `${redact(l)}\n`).join(""), { mode: 0o600 });
+        return { path };
+      },
       detail: async (input) => toJson({ detail: store.fullDetail(input.sessionID, input.spanId) }),
     });
 
@@ -200,7 +304,10 @@ export const ObservabilitePlugin = Plugin.define({
             removeSession(dir, id);
           } else {
             if (String(event.type) === "model.updated") void refreshModels();
-            if (store.apply(event as unknown as BusEvent)) stats.recorded++;
+            if (store.apply(event as unknown as BusEvent)) {
+              stats.recorded++;
+              measureLocal(String(event.type), (event as unknown as BusEvent).data ?? {});
+            }
           }
         } catch (error) {
           stats.failures = (stats.failures ?? 0) + 1;
@@ -219,7 +326,10 @@ export const ObservabilitePlugin = Plugin.define({
       events.abort();
       writer.flush();
       details.flush();
-      if (--shared.users === 0) registry.delete(dir);
+      if (--shared.users === 0) {
+        shared.gpu.clear();
+        registry.delete(dir);
+      }
     };
   },
 });

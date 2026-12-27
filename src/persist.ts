@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -49,6 +50,26 @@ export function readTrace(dir: string, sessionId: string): Trace | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The most recently active sessions, subagents aside. */
+export function listTraces(dir: string, limit: number): Trace[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const recent = names
+    .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+    .sort((a, b) => b.at - a.at);
+  const out: Trace[] = [];
+  for (const { name } of recent) {
+    const trace = readTrace(dir, name.slice(0, -".json".length));
+    if (trace?.sessionId && !trace.parentId && Array.isArray(trace.spans)) out.push(trace);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /** Rewrites what earlier versions saved, once, so no credential stays in the folder. */

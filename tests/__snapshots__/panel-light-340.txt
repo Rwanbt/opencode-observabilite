@@ -4,6 +4,8 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
       row {key="pages" w="full" gap=2 pad=2 radius=6 fill="surface-1"}
         row {key="page-trace" role="button" focusable=true grow=1 h=24 center=true radius=4 cursor="pointer" fill="surface-3" label="Page Trace" help="Page Trace" selected=true onPress}
           text "Trace" {size=12 weight="medium" lineHeight=16 tracking=-0.02 color="text-chrome" noWrap=true}
+        row {key="page-analysis" role="button" focusable=true grow=1 h=24 center=true radius=4 cursor="pointer" hover="surface-hover" label="Page Analyse" help="Page Analyse" selected=false onPress}
+          text "Analyse" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" noWrap=true}
         row {key="page-models" role="button" focusable=true grow=1 h=24 center=true radius=4 cursor="pointer" hover="surface-hover" label="Page Modèles" help="Page Modèles" selected=false onPress}
           text "Modèles" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" noWrap=true}
       col {key="u-head" w="full" gap=8}

@@ -6,16 +6,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { describe, it } from "vitest";
-import { TrajectoryStore } from "../../src/trajectory.js";
-import { modelInfo, replay, scenario } from "../fixtures/scenario.js";
 import { findAll, mount, toHtml } from "../rune/harness.js";
-import { overviewRpc } from "../rune/overview.js";
+import { analysedScenario, overviewRpc } from "../rune/overview.js";
 import { headlessShell } from "./chromium.js";
 
 const executablePath = headlessShell();
 const docs = join(import.meta.dirname, "..", "..", "docs");
 const shots = [
   { name: "panel-dark", theme: "dark", width: 440, press: [] },
+  { name: "panel-analysis", theme: "dark", width: 440, press: ["page-analysis", "open-context"] },
+  { name: "panel-requests", theme: "dark", width: 440, press: ["page-analysis", "open-requests"] },
   { name: "panel-models", theme: "dark", width: 440, press: ["page-models"] },
   { name: "panel-light", theme: "light", width: 440, press: [] },
   { name: "panel-inspector", theme: "dark", width: 440, press: ["rec-c2"] },
@@ -34,13 +34,11 @@ describe.skipIf(!executablePath || !process.env.DOCS)("README screenshots", () =
     const browser = await chromium.launch({ executablePath });
     mkdirSync(docs, { recursive: true });
     for (const shot of shots) {
-      const store = new TrajectoryStore();
-      store.modelInfo = modelInfo;
-      replay(store, scenario({}));
+      const { store, journals } = analysedScenario();
       const m = mount({
         theme: shot.theme,
         now: 5_000_000,
-        rpc: overviewRpc(store),
+        rpc: overviewRpc(store, journals),
       });
       m.panel({ width: shot.width });
       await m.flush();

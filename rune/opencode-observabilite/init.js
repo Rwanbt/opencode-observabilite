@@ -6,6 +6,7 @@
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
+const analysis = require("./analysis");
 const palette = require("./palette");
 const speed = require("./speed");
 
@@ -45,6 +46,7 @@ const INSPECT_LINES = 12;
 const OVERVIEW_MS = 5000;
 const PAGES = [
   { id: "trace", label: "Trace" },
+  { id: "analysis", label: "Analyse" },
   { id: "models", label: "Modèles" },
 ];
 const SCOPES = [
@@ -232,7 +234,12 @@ module.exports = plugin.defineWindow((ctx) => {
     wrap: true,
     page: "trace",
     scope: "all",
+    // Sub-menus opened by the user, on the Analyse and Modèles pages.
+    open: new Set(),
+    request: undefined,
+    other: undefined,
   };
+  let insights = { next: 0 };
   // This session's models and the local machine, read only while the Models page is shown.
   let overview = { next: 0 };
   let exporting;
@@ -402,7 +409,16 @@ module.exports = plugin.defineWindow((ctx) => {
     const best =
       Math.max(0, ...models.map((m) => (m.writeMs ? m.writeTokens / m.writeMs : 0))) * 1000;
     const money = (n) => ctx.GetService("I18n").Number(n, { style: "currency" });
-    for (const m of models) out.push(speed.modelCard(m, best, width, count, money));
+    for (const m of models) {
+      const id = `model-${m.providerID}/${m.model}`;
+      out.push(
+        speed.modelCard(m, best, width, count, money, view.open.has(id), () => {
+          if (view.open.has(id)) view.open.delete(id);
+          else view.open.add(id);
+          fire();
+        }),
+      );
+    }
     if (data.failed && models.length)
       out.push(
         ui.text("Actualisation impossible : dernières statistiques reçues.", {
@@ -428,6 +444,149 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
       );
     return out;
+  }
+
+  async function callPlugin(s, method, input, timeout = 30) {
+    const response = await server.RpcAsync(RPC, method, input, {
+      server: s.serverId,
+      directory: s.directory,
+      timeout,
+    });
+    if (!response.ok || !response.json?.output) throw new Error(method);
+    return response.json.output;
+  }
+
+  function readAnalysis(s) {
+    changed.Version();
+    const key = `${s.serverId}\n${s.directory}\n${s.id}`;
+    if (insights.key !== key) insights = { key, next: 0 };
+    const entry = insights;
+    if (entry.busy || system.Now() < entry.next) return entry;
+    entry.busy = true;
+    task.defer(async () => {
+      const other = view.other;
+      const [result, compare] = await Promise.allSettled([
+        callPlugin(s, "analyze", { sessionID: s.id }),
+        callPlugin(s, "compare", { sessionID: s.id, ...(other && { other }) }),
+      ]);
+      if (result.status === "fulfilled") entry.analysis = result.value;
+      if (compare.status === "fulfilled") entry.compare = compare.value;
+      entry.failed = result.status === "rejected";
+      entry.busy = false;
+      // A choice made while this read ran is read at once.
+      entry.next = view.other === other ? system.Now() + OVERVIEW_MS : 0;
+      if (!disposed) fire();
+    });
+    return entry;
+  }
+
+  async function convert(s, format) {
+    const toast = ctx.GetService("Toast");
+    try {
+      const { path } = await callPlugin(s, "convert", { sessionID: s.id, format }, 60);
+      toast?.Info("Fichier écrit", path);
+    } catch {
+      toast?.Error("Export impossible", "Vérifiez que le service OpenCode répond, puis réessayez.");
+    }
+  }
+
+  function analysisNodes(s, width, pal) {
+    return analysis.analysisPage(
+      {
+        width,
+        view,
+        fire,
+        count,
+        ms,
+        money: (n) => ctx.GetService("I18n").Number(n, { style: "currency" }),
+        pal,
+        color: (category) => palette.cat(pal, category).dotHex,
+        refresh: () => {
+          insights.next = 0;
+          fire();
+        },
+        exportFull: () => startExport(s),
+        convert: (format) => task.defer(() => convert(s, format)),
+      },
+      readAnalysis(s),
+    );
+  }
+
+  /** Pressing the verdict already given removes it. */
+  function rate(s, sessionId, span, rating) {
+    task.defer(async () => {
+      try {
+        const next = span.rating === rating ? undefined : rating;
+        await callPlugin(s, "rate", {
+          sessionID: sessionId,
+          spanId: span.id,
+          ...(next && { rating: next }),
+        });
+        insights.next = 0;
+        read(s, true);
+      } catch {
+        ctx
+          .GetService("Toast")
+          ?.Error("Note non enregistrée", "Le service OpenCode ne répond pas.");
+      }
+      if (!disposed) fire();
+    });
+  }
+
+  function ratingRow(span, sessionId) {
+    const s = sessions.Routed();
+    return ui.row({ key: "rating", w: "full", gap: 4, align: "center", wrap: true }, [
+      ui.text("Cette réponse :", { ...MICRO, color: "text-faint", noWrap: true }),
+      modeBtn(
+        "rate-good",
+        "Bonne",
+        span.rating === "good",
+        () => rate(s, sessionId, span, "good"),
+        "Noter comme bonne réponse (pour l’export JSONL)",
+      ),
+      modeBtn(
+        "rate-bad",
+        "Mauvaise",
+        span.rating === "bad",
+        () => rate(s, sessionId, span, "bad"),
+        "Noter comme mauvaise réponse (pour l’export JSONL)",
+      ),
+    ]);
+  }
+
+  /** What a script or another tool ran by itself. */
+  function innerCalls(span) {
+    return ui.col({ key: "inner-calls", w: "full", gap: 3 }, [
+      ui.text(`Appels internes (${span.inner.length})`, { ...MICRO, color: "text-faint" }),
+      ...span.inner.map((c) =>
+        ui.row({ w: "full", gap: 6, align: "center", help: c.detail }, [
+          ui.text(c.name, {
+            ...SUB,
+            color: c.status === "error" ? "status-danger" : "text-chrome",
+            noWrap: true,
+          }),
+          ui.text(c.detail, {
+            ...MICRO,
+            color: "text-faint",
+            truncate: true,
+            shrink: true,
+            minW: 0,
+            grow: 1,
+          }),
+          c.status !== "ok" &&
+            ui.text(c.status === "error" ? "erreur" : "arrêt", {
+              ...MICRO,
+              color: c.status === "error" ? "status-danger" : "status-warning",
+              noWrap: true,
+            }),
+        ]),
+      ),
+    ]);
+  }
+
+  function innerSummary(span) {
+    const failed = span.inner.filter((c) => c.status === "error").length;
+    return `${plural(span.inner.length, "appel")}${failed ? `, ${plural(failed, "échec")}` : ""} · `;
   }
 
   // The conversation as OpenCode stores it, page by page, plus everything the plugin recorded.
@@ -495,6 +654,7 @@ module.exports = plugin.defineWindow((ctx) => {
             onPress: () => {
               view.page = p.id;
               overview.next = 0;
+              insights.next = 0;
               fire();
             },
           },
@@ -1599,6 +1759,10 @@ module.exports = plugin.defineWindow((ctx) => {
           ),
         ]),
         ui.col({ w: "full", gap: 3 }, meta),
+        ...compact([
+          span.kind === "text" && ratingRow(span, child || trace.sessionId),
+          span.inner && innerCalls(span),
+        ]),
         ...blocks,
       ],
     );
@@ -1617,7 +1781,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const st = palette.cat(pal, span.category);
     const error = span.status === "error";
     const name = title(span);
-    const hint = span.kind === "tool" || span.kind === "skill" || isAgent ? span.detail : undefined;
+    const own = span.kind === "tool" || span.kind === "skill" || isAgent ? span.detail : undefined;
+    const hint = span.inner ? innerSummary(span) + (own || "") : own;
     const time =
       span.status === "waiting"
         ? "attente"
@@ -2175,6 +2340,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const innerW = Math.max(210, Math.floor(width - padX * 2));
       const body = [pageTabs()];
       if (view.page === "models") body.push(...modelsPage(s, innerW));
+      else if (view.page === "analysis") body.push(...analysisNodes(s, innerW, pal));
       else if (!trace) {
         if (entry.failed)
           body.push(

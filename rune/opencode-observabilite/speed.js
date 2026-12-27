@@ -190,7 +190,39 @@ function speedCard(trace, now, width) {
 const seconds = (value) =>
   value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} s`;
 
-function modelCard(m, best, width, count, money) {
+function median(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return !sorted.length
+    ? undefined
+    : sorted.length % 2
+      ? sorted[mid]
+      : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** Averages hide the bad requests: the middle and the worst of the recent ones. */
+function spread(m, width) {
+  const known = (field) => m.recent.map((r) => r[field]).filter(Number.isFinite);
+  const lines = [
+    ["Écriture", "write", tps, Math.min, "plus lente"],
+    ["Lecture", "read", tps, Math.min, "plus lente"],
+    ["1er token", "ttft", seconds, Math.max, "plus long"],
+  ]
+    .filter(([, field]) => known(field).length)
+    .map(
+      ([name, field, format, worst, word]) =>
+        `${name} : médiane ${format(median(known(field)))}, ${word} ${format(worst(...known(field)))}`,
+    );
+  return ui.text([...lines, `sur les ${m.recent.length} dernières requêtes`].join("\n"), {
+    ...MICRO,
+    tabular: true,
+    color: "text-muted",
+    w: width,
+    wrap: true,
+  });
+}
+
+function modelCard(m, best, width, count, money, open, onToggle) {
   const inner = width - 22;
   const third = Math.floor((inner - 12) / 3);
   const write = m.writeMs ? (m.writeTokens * 1000) / m.writeMs : undefined;
@@ -265,6 +297,24 @@ function modelCard(m, best, width, count, money) {
         .join(" · "),
       { ...MICRO, tabular: true, color: "text-faint", w: inner, wrap: true },
     ),
+    m.recent.length > 1 &&
+      ui.row(
+        {
+          key: `${key}-more`,
+          role: "button",
+          focusable: true,
+          w: inner,
+          h: 24,
+          align: "center",
+          radius: 3,
+          cursor: "pointer",
+          hover: "surface-hover",
+          label: open ? "Masquer le détail des vitesses" : "Médianes et pires cas",
+          onPress: onToggle,
+        },
+        [label(open ? "Masquer le détail" : "Médianes et pires cas", { color: "text-muted" })],
+      ),
+    open && m.recent.length > 1 && spread(m, inner),
   ]);
 }
 
@@ -334,6 +384,8 @@ function machineCard(machine, width, failed) {
     }
     if (server.kind === "ollama" && !server.models.length)
       rows.push(cell("Aucun modèle chargé", { w: inner }));
+    if (server.kvCache !== undefined)
+      rows.push(cell(`Cache KV utilisé à ${percent(server.kvCache)}`, { w: inner, tabular: true }));
     if (server.writeTps || server.readTps)
       rows.push(
         cell(
@@ -348,4 +400,4 @@ function machineCard(machine, width, failed) {
   return ui.col({ key: "machine", ...CARD }, rows);
 }
 
-module.exports = { speedCard, modelCard, machineCard, rate, tps };
+module.exports = { speedCard, modelCard, machineCard, sparkline, rate, tps };

@@ -45,6 +45,34 @@ réponses, réflexion facturée mais non diffusée). « Local » désigne un fou
 l’adresse est la machine ou le réseau privé. La sonde ne fait que des lectures (`GET`) sur ces
 adresses, et sur les ports par défaut d’Ollama et de LM Studio.
 
+## Analyse : pour régler un modèle, un harnais ou un flux de travail
+
+<p align="center">
+  <img src="docs/panel-analysis.png" width="440" alt="Page Analyse : verdict puis sections repliées, contexte ouvert (données fictives)">
+  <img src="docs/panel-requests.png" width="440" alt="Page Analyse : liste des requêtes récentes (données fictives)">
+</p>
+
+La page commence par **À surveiller**, en mots simples : réponses coupées, appel répété à
+l’identique, erreurs en série, outil qui échoue souvent, cache perdu, contexte presque plein,
+harnais lourd, modèle qui déborde en RAM. Le reste est replié tant qu’on ne l’ouvre pas :
+
+- **Contexte** : ce qui remplit le dernier prompt (système, outils, résultats, messages), puis le
+  détail par outil et par partie du prompt. Le total est mesuré, la répartition est **estimée**.
+- **Outils** : appels, échecs, durée médiane et maximale, poids des résultats, y compris les
+  appels lancés par un script (`execute`) et ceux des sous-agents.
+- **Requêtes** : les 30 dernières, chacune avec sa fiche (réglages, raison d’arrêt, vitesses,
+  cache) et, pour un modèle local, la machine et les courbes de charge, VRAM et température.
+- **Comparer** : cette session à côté d’une autre (temps de travail, tokens, erreurs, vitesses).
+- **Exporter** : session complète, réponses notées en JSONL (format de conversation pour évaluer
+  ou entraîner) ou OpenTelemetry (OTLP/JSON, sans le contenu), écrits dans Téléchargements.
+
+Pour noter une réponse, ouvrez-la dans la page Trace : **Bonne** ou **Mauvaise**. Sur une ligne
+`execute`, l’inspecteur liste ses appels internes. La page **Modèles** ajoute, à la demande,
+médianes et pires cas.
+
+Le cache KV n’apparaît que si llama.cpp l’expose dans `/metrics`. Le décodage spéculatif n’est
+pas mesuré.
+
 ## Trace complète et export
 
 Chaque session a un journal (`<session>.journal.jsonl`) qui n’est jamais élagué : tous les
@@ -117,7 +145,8 @@ couleur ; chaque élément interactif a un libellé accessible et se focalise au
 - **Plugin serveur** (`src/`) : écoute le bus d’événements OpenCode V2 et construit pour
   chaque session une trace avec durées, tokens, coût et erreurs. Aucune requête au
   modèle, rien n’est ajouté au contexte. RPC `erwan.opencode-observabilite` : `trace`
-  (incrémental via `since`), `detail` (texte intégral d’une action) `models` (modèles de la session), `export`, `machine` (sonde locale) et `stats`.
+  (incrémental via `since`), `detail` (texte intégral d’une action), `models` (modèles de la session), `analyze`, `compare`,
+  `rate`, `convert`, `export`, `machine` (sonde locale) et `stats`.
 - **Stockage** : `~/.local/share/opencode-observabilite/traces/` (ou
   `$OPENCODE_OBSERVABILITE_DIR`), fichiers en `0600`, supprimer une session efface sa trace. La trace garde des aperçus bornés
   (4 000 caractères) ; le texte intégral des 300 dernières actions longues va dans un fichier

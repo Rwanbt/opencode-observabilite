@@ -3,9 +3,10 @@
  * \`@opencode/*\` stay type-only, so loading this file loads no OpenCode package.
  */
 import type { Rpc } from "@opencode/plugin";
+import type { Analysis, Summary } from "./analyze.js";
 import type { ModelStats } from "./metrics.js";
 import type { Machine } from "./runtime.js";
-import type { FullDetail, Live, TraceView } from "./trajectory.js";
+import type { FullDetail, Live, Rating, TraceView } from "./trajectory.js";
 
 export const OBSERVABILITE_RPC_ID = "erwan.opencode-observabilite";
 
@@ -27,6 +28,13 @@ function schema<T>(check: (value: unknown) => string | null): Schema<T> {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** An object whose `sessionID` is a string and that passes `rest`. */
+const sessionInput = <T>(
+  message: string,
+  rest: (v: Record<string, unknown>) => boolean = () => true,
+) => schema<T>((v) => (isObject(v) && typeof v.sessionID === "string" && rest(v) ? null : message));
+const objectOutput = <T>() => schema<T>((v) => (isObject(v) ? null : "output must be an object"));
 
 /** `since` is the updatedAt the client already has; an unchanged trace is not sent again. */
 export type TraceInput = { sessionID: string; since?: number };
@@ -56,6 +64,24 @@ export type ExportInput = {
 };
 export type ExportOutput = { path: string };
 export type MachineOutput = Machine;
+
+export type AnalyzeInput = { sessionID: string };
+export type AnalyzeOutput = Analysis;
+
+/** No rating removes the previous one. */
+export type RateInput = { sessionID: string; spanId: string; rating?: Rating };
+export type RateOutput = { saved: boolean };
+
+export type CompareInput = { sessionID: string; other?: string };
+export type CompareOutput = {
+  current?: Summary;
+  other?: Summary;
+  sessions: Array<{ id: string; title?: string; updatedAt: number }>;
+};
+
+/** Writes a file in the downloads folder: rated examples, or OpenTelemetry spans. */
+export type ConvertInput = { sessionID: string; format: "dataset" | "otlp" };
+export type ConvertOutput = { path: string };
 
 /** Health of the server plugin, to tell "not loaded" from "loaded but deaf". */
 export type StatsOutput = {
@@ -104,6 +130,32 @@ export const ObservabiliteRpc = {
           : null,
       ),
       output: schema<DetailOutput>((v) => (isObject(v) ? null : "output must be an object")),
+    },
+    analyze: {
+      input: sessionInput<AnalyzeInput>("expected sessionID string"),
+      output: objectOutput<AnalyzeOutput>(),
+    },
+    rate: {
+      input: sessionInput<RateInput>(
+        "expected sessionID, spanId and rating",
+        (v) =>
+          typeof v.spanId === "string" &&
+          [undefined, "good", "bad"].includes(v.rating as string | undefined),
+      ),
+      output: objectOutput<RateOutput>(),
+    },
+    compare: {
+      input: sessionInput<CompareInput>(
+        "expected sessionID string",
+        (v) => v.other === undefined || typeof v.other === "string",
+      ),
+      output: objectOutput<CompareOutput>(),
+    },
+    convert: {
+      input: sessionInput<ConvertInput>("expected sessionID and format", (v) =>
+        ["dataset", "otlp"].includes(v.format as string),
+      ),
+      output: objectOutput<ConvertOutput>(),
     },
     trace: {
       input: schema<TraceInput>((v) =>

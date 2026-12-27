@@ -20,6 +20,8 @@ export type LocalServer = {
   /** Averages measured by the server itself (llama.cpp with --metrics). */
   readTps?: number;
   writeTps?: number;
+  /** Share of llama.cpp's KV cache in use, when the server reports it. */
+  kvCache?: number;
 };
 
 export type Gpu = {
@@ -135,6 +137,7 @@ export async function probeServer(
       ],
       readTps: metric(metrics, "prompt_tokens_seconds"),
       writeTps: metric(metrics, "predicted_tokens_seconds"),
+      kvCache: metric(metrics, "kv_cache_usage_ratio"),
     };
   }
   const list = await get(`${origin}/v1/models`);
@@ -167,6 +170,46 @@ function gpus(): Promise<Gpu[]> {
       (error, stdout) => resolve(error ? [] : parseGpus(stdout)),
     );
   });
+}
+
+export type GpuSample = { vram: number; util?: number; temp?: number };
+const MAX_SAMPLES = 600;
+
+/** Reads the GPUs every second while a local model generates, for that request's curves. */
+export function gpuSampler(read: () => Promise<Gpu[]> = gpus, intervalMs = 1000) {
+  const running = new Map<string, { timer: NodeJS.Timeout; samples: GpuSample[] }>();
+  const stop = (key: string): GpuSample[] => {
+    const entry = running.get(key);
+    if (!entry) return [];
+    clearInterval(entry.timer);
+    running.delete(key);
+    return entry.samples;
+  };
+  return {
+    start(key: string) {
+      stop(key);
+      const samples: GpuSample[] = [];
+      const max = (values: Array<number | undefined>) => {
+        const known = values.filter((v) => v !== undefined);
+        return known.length ? Math.max(...known) : undefined;
+      };
+      const timer = setInterval(async () => {
+        const list = await read();
+        if (list.length && samples.length < MAX_SAMPLES)
+          samples.push({
+            vram: list.reduce((sum, g) => sum + g.usedMiB, 0),
+            util: max(list.map((g) => g.utilization)),
+            temp: max(list.map((g) => g.temperature)),
+          });
+      }, intervalMs);
+      timer.unref?.();
+      running.set(key, { timer, samples });
+    },
+    stop,
+    clear() {
+      for (const key of [...running.keys()]) stop(key);
+    },
+  };
 }
 
 /** `providers` maps each local provider to its base URL. */
