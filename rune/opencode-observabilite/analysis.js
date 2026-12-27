@@ -86,9 +86,17 @@ function toggle(view, fire, id) {
 
 /** A category icon on a tint of its own colour. */
 const chip = (env, icon, category) =>
-  ui.box({ w: 26, h: 26, radius: 7, fill: env.tint(category), center: true, shrink: false }, [
-    ui.icon(icon, { size: 15, color: env.color(category) }),
-  ]);
+  ui.box(
+    {
+      w: 26,
+      h: 26,
+      radius: 7,
+      fill: env.view.chips ? env.tint(category) : undefined,
+      center: true,
+      shrink: false,
+    },
+    [ui.icon(icon, { size: 15, color: env.color(category) })],
+  );
 
 /** A titled sub-menu in its own card: its summary tells whether it is worth opening. */
 function section(env, { id, title, summary, icon, category, preview }, body) {

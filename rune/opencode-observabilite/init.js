@@ -228,6 +228,7 @@ module.exports = plugin.defineWindow((ctx) => {
     page: "trace",
     // Sub-menus opened by the user.
     open: new Set(),
+    chips: false,
     request: undefined,
     other: undefined,
   };
@@ -1744,11 +1745,20 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
-  /** A category icon on a tint of its own colour, so kinds are told apart at a glance. */
+  /** A category icon, on a tint of its own colour when `view.chips` is on (under trial). */
   const chip = (icon, color, fill, opacity = 1) =>
-    ui.box({ w: 22, h: 22, radius: 6, fill, center: true, shrink: false, opacity }, [
-      ui.icon(icon, { size: 14, color }),
-    ]);
+    ui.box(
+      {
+        w: 22,
+        h: 22,
+        radius: 6,
+        fill: view.chips ? fill : undefined,
+        center: true,
+        shrink: false,
+        opacity,
+      },
+      [ui.icon(icon, { size: 14, color })],
+    );
 
   function ledgerRow(r, trace, pal, now, first, last, turnDur, width = 400) {
     const { span, depth } = r;
@@ -1837,7 +1847,7 @@ module.exports = plugin.defineWindow((ctx) => {
               : null,
             chip(
               iconOf(span),
-              error ? "status-danger" : st.iconHex,
+              error ? "status-danger" : st.dotHex,
               error ? "surface-2" : st.fillHex,
               alpha,
             ),
@@ -2008,6 +2018,16 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           `Afficher : ${f.label}`,
         ),
+      ),
+      modeBtn(
+        "chips",
+        "Fonds",
+        view.chips,
+        () => {
+          view.chips = !view.chips;
+          fire();
+        },
+        "Essai : afficher ou masquer le fond des icônes",
       ),
       modeBtn(
         "fold-turns",
