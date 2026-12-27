@@ -2003,7 +2003,20 @@ module.exports = plugin.defineWindow((ctx) => {
         width < 380,
       ),
     );
-    for (const turn of trace.turns) {
+    // The panel keeps the latest actions only: a turn that lost all of its own is not listed.
+    const kept = new Set(trace.spans.filter((x) => x.kind !== "step").map((x) => x.turn));
+    const latest = trace.turns.at(-1)?.n;
+    const shown = trace.turns.filter((t) => !trace.dropped || t.n === latest || kept.has(t.n));
+    if (trace.dropped) {
+      const older = trace.turns.length - shown.length;
+      out.push(
+        ui.text(
+          `${older ? `${`${older} tour${older > 1 ? "s anciens" : " ancien"}`} et ` : ""}${`${trace.dropped} action${trace.dropped > 1 ? "s anciennes" : " ancienne"}`} hors du panneau : présents dans l’export.`,
+          { ...MICRO, color: "text-muted", w: "full", wrap: true },
+        ),
+      );
+    }
+    for (const turn of shown) {
       if (view.focusTurn !== undefined && turn.n !== view.focusTurn) continue;
       const rows = list.filter((r) => r.turn === turn.n);
       const all = trace.spans.filter((x) => x.turn === turn.n && x.kind !== "step");
@@ -2088,13 +2101,6 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.col({ key: `sec-turn-${turn.n}`, w: "full", gap: 4 }, [hdr, ui.col(CARD, items)]),
       );
     }
-    if (trace.dropped)
-      out.push(
-        ui.text(
-          `${plural(trace.dropped, "action ancienne")} hors du panneau : présentes dans l’export`,
-          { ...MICRO, color: "text-faint", w: "full", wrap: true },
-        ),
-      );
     return out;
   }
 

@@ -87,6 +87,27 @@ describe("Rune trajectory panel", () => {
     expect(await head()).toContain("Arrêté sur une erreur");
   });
 
+  it("does not list old turns whose actions are no longer kept", async () => {
+    const store = new TrajectoryStore();
+    replay(store, scenario());
+    const trace = store.get(PARENT) as NonNullable<ReturnType<typeof store.get>>;
+    trace.spans = trace.spans.filter((s) => s.turn > 1);
+    trace.dropped = 9;
+    const m = await mounted({
+      rpc: async () => ({
+        ok: true,
+        json: { output: { trace: view(store, PARENT), now: T0 + 30_000 } },
+      }),
+    });
+    expect(byKey(m.panel(), "turn-1")).toBeUndefined();
+    expect(byKey(m.panel(), "turn-2")).toBeDefined();
+    const all = texts(m.panel());
+    expect(all).not.toContain("Aucune action pour ce filtre");
+    expect(all).toContain(
+      "1 tour ancien et 9 actions anciennes hors du panneau : présents dans l’export.",
+    );
+  });
+
   it("shows a status in words, not only colour", async () => {
     const t = texts((await mounted()).panel());
     expect(t.slice(2, 6)).toEqual(["check", "21 s", "Terminé", "11 actions"]);
