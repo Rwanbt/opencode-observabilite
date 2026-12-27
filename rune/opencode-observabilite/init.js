@@ -88,7 +88,7 @@ const KIND = {
 const DONE = {
   running: "En cours",
   ok: "Terminé",
-  error: "Terminé avec erreurs",
+  error: "Arrêté sur une erreur",
   stopped: "Interrompu",
 };
 const STATUS = {
@@ -682,16 +682,8 @@ module.exports = plugin.defineWindow((ctx) => {
     return { entry, trace, now, duration: trace ? end - trace.start : 0 };
   }
 
-  const statusOf = (trace) =>
-    !trace
-      ? undefined
-      : trace.status === "running"
-        ? "running"
-        : trace.status === "stopped"
-          ? "stopped"
-          : trace.totals.errors || trace.status === "error"
-            ? "error"
-            : "ok";
+  // How the session stands now: a tool that failed earlier does not mark it for good.
+  const statusOf = (trace) => (!trace ? undefined : trace.status === "idle" ? "ok" : trace.status);
 
   // Ordered records the user can navigate, after the active filter; subagent records follow
   // their parent call so Previous/Next walks the tree in reading order.

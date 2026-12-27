@@ -66,9 +66,30 @@ describe("Rune header button", () => {
 });
 
 describe("Rune trajectory panel", () => {
+  it("reflects the session as it is now, not an error it got past", async () => {
+    const store = new TrajectoryStore();
+    replay(store, scenario());
+    const head = async () => {
+      const m = await mounted({
+        rpc: async () => ({
+          ok: true,
+          json: { output: { trace: view(store, PARENT), now: T0 + 30_000 } },
+        }),
+      });
+      return texts(byKey(m.panel(), "speed")).length && texts(m.panel()).slice(2, 6);
+    };
+    expect(store.get(PARENT)?.totals.errors).toBe(1);
+    expect(await head()).toContain("Terminé");
+    const at = { created: T0 + 25_000, data: { sessionID: PARENT } };
+    store.apply({ type: "session.execution.started", ...at });
+    expect(await head()).toContain("En cours");
+    store.apply({ type: "session.execution.failed", ...at });
+    expect(await head()).toContain("Arrêté sur une erreur");
+  });
+
   it("shows a status in words, not only colour", async () => {
     const t = texts((await mounted()).panel());
-    expect(t.slice(2, 6)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
+    expect(t.slice(2, 6)).toEqual(["check", "21 s", "Terminé", "11 actions"]);
     expect(t).toContain("build · 75 k lus · 1.8 k générés · $0.083");
   });
 
@@ -294,7 +315,7 @@ describe("Rune trajectory panel", () => {
     m.panel();
     await m.flush();
     expect(ledgerKeys(m.panel())).toContain("text:m2:0");
-    expect(texts(m.panel())).toContain("Terminé avec erreurs");
+    expect(texts(m.panel())).toContain("Terminé");
   });
 
   it("explains an empty trajectory and an unavailable server plugin", async () => {

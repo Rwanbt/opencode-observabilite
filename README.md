@@ -99,7 +99,7 @@ version n’ont pas de journal : leur conversation reste exportée en entier.
 
 ## Ce que montre le panneau
 
-- **En-tête** : durée, statut en toutes lettres (« En cours », « Terminé avec erreurs »…),
+- **En-tête** : durée, statut en toutes lettres (« En cours », « Terminé », « Arrêté sur une erreur »…),
   nombre d’actions, répartition du temps par catégorie, agent, modèle, tokens et coût.
 - **Frise** : trois couloirs (Entrée, Modèle, Outils) avec les barres à leur vraie position et
   durée, pauses compressées, bandes de tours au-dessus. Les requêtes au modèle séparent

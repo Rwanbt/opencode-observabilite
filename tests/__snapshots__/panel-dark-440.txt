@@ -8,15 +8,15 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
           text "Analyse" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" noWrap=true}
       col {key="u-head" w="full" gap=8}
         row {w="full" align="center" justify="between" gap=8}
-          row {align="center" gap=0 shrink=true minW=0 label="Erreur, 21 s, 11 actions" help="Erreur"}
-            icon "warning" {size=16 color="status-danger"}
+          row {align="center" gap=0 shrink=true minW=0 label="Réussi, 21 s, 11 actions" help="Réussi"}
+            icon "check" {size=16 color="icon-base"}
             box {w=7 h=1 shrink=false}
             text "21 s" {size=16 weight="medium" lineHeight=20 tracking=-0.04 tabular=true color="text-chrome" noWrap=true}
             box {w=7 h=1 shrink=false}
             box {w=2 h=2 center=true shrink=false}
               box {w=2 h=2 radius=1 fill="icon-weak"}
             box {w=7 h=1 shrink=false}
-            text "Terminé avec erreurs" {size=13 weight="medium" lineHeight=16 tracking=-0.04 color="status-danger" truncate=true shrink=true minW=0}
+            text "Terminé" {size=13 weight="medium" lineHeight=16 tracking=-0.04 color="text-chrome" truncate=true shrink=true minW=0}
             box {w=7 h=1 shrink=false}
             box {w=2 h=2 center=true shrink=false}
               box {w=2 h=2 radius=1 fill="icon-weak"}
