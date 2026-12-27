@@ -32,7 +32,7 @@ async function rpc(input: Record<string, unknown>) {
   const { url, auth } = service();
   const dir = encodeURIComponent(process.env.LIVE_DIRECTORY || process.cwd());
   const res = await fetch(
-    `${url}/api/rpc/erwan.opencode-trajectoire/trace?location[directory]=${dir}`,
+    `${url}/api/rpc/erwan.opencode-observabilite/trace?location[directory]=${dir}`,
     {
       method: "POST",
       headers: { authorization: auth, "content-type": "application/json" },

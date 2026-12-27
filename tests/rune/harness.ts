@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 export type Node = { t: string; text?: string; props: Record<string, unknown>; children: Node[] };
 
-const pluginDir = join(import.meta.dirname, "..", "..", "rune", "opencode-trajectoire");
+const pluginDir = join(import.meta.dirname, "..", "..", "rune", "opencode-observabilite");
 
 function node(t: string, args: unknown[]): Node {
   if (t === "icon") {
@@ -97,6 +97,7 @@ export function mount(options: {
   now: number;
   session?: Session;
   rpc: (method: string, input: unknown) => Promise<{ ok: boolean; json?: unknown }>;
+  http?: (url: string) => unknown;
 }) {
   const session = options.session ?? { id: "ses_parent", serverId: "local", directory: "/repo" };
   const tokens = THEMES[options.theme ?? "dark"];
@@ -104,6 +105,7 @@ export function mount(options: {
   const calls: Array<{ method: string; input: unknown }> = [];
   const toggles: unknown[] = [];
   const copied: string[] = [];
+  const toasts: Array<[string, string]> = [];
   let openDialog: { id: string; data?: Record<string, unknown> } | undefined;
   const dialogs: Record<string, { render: (v: unknown, p: object) => Node | undefined }> = {};
   let clock = options.now;
@@ -120,6 +122,10 @@ export function mount(options: {
 
   const services: Record<string, unknown> = {
     Server: {
+      RequestAsync: async (_method: string, url: string) => {
+        const json = options.http?.(url);
+        return { ok: json !== undefined, json };
+      },
       RpcAsync: async (_id: string, method: string, input: unknown) => {
         calls.push({ method, input });
         return options.rpc(method, input);
@@ -139,6 +145,10 @@ export function mount(options: {
         openDialog = undefined;
       },
       IsOpen: (id: string) => openDialog?.id === id,
+    },
+    Toast: {
+      Info: (title: string, text: string) => void toasts.push([title, text]),
+      Error: (title: string, text: string) => void toasts.push([title, text]),
     },
     Images: { FromRgba: () => "img:blank" },
     I18n: { Number: (n: number) => `$${n.toFixed(3)}` },
@@ -176,7 +186,7 @@ export function mount(options: {
     const module = { exports: {} as unknown };
     const source = readFileSync(join(pluginDir, file), "utf8");
     new Function("require", "module", "exports", "task", source)(
-      (id: string) => modules[id] ?? (id === "./palette" ? load("palette.js") : req(id)),
+      (id: string) => modules[id] ?? (id.startsWith("./") ? load(`${id.slice(2)}.js`) : req(id)),
       module,
       module.exports,
       task,
@@ -189,6 +199,7 @@ export function mount(options: {
     calls,
     toggles,
     copied,
+    toasts,
     get openDialog() {
       return openDialog;
     },

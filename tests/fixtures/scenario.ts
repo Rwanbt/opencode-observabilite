@@ -28,7 +28,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
       ...s,
       assistantMessageID: "m1",
       agent: "build",
-      model: { id: "claude-opus" },
+      model: { id: "claude-opus", providerID: "anthropic" },
       started: at(200),
     }),
     e("session.reasoning.started", 300, { ...s, assistantMessageID: "m1", ordinal: 0 }),
@@ -65,6 +65,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
       id: "c2",
       input: { command: "pnpm build" },
     }),
+    e("session.step.streamed", 3_150, { ...s, assistantMessageID: "m1" }),
     e("session.tool.failed", 7_100, {
       ...s,
       assistantMessageID: "m1",
@@ -82,7 +83,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
       ...s,
       assistantMessageID: "m2",
       agent: "build",
-      model: { id: "claude-opus" },
+      model: { id: "claude-opus", providerID: "anthropic" },
       started: at(7_300),
     }),
     e("session.tool.input.started", 7_400, {
@@ -108,7 +109,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
       sessionID: CHILD,
       assistantMessageID: "k1",
       agent: "explore",
-      model: { id: "haiku" },
+      model: { id: "qwen", providerID: "ollama" },
       started: at(7_700),
     }),
     e("session.tool.input.started", 7_800, {
@@ -123,6 +124,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
       id: "k1c1",
       input: { pattern: "TS2345" },
     }),
+    e("session.step.streamed", 8_000, { sessionID: CHILD, assistantMessageID: "k1" }),
     e("session.tool.success", 8_400, {
       sessionID: CHILD,
       assistantMessageID: "k1",
@@ -165,6 +167,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
         ordinal: 0,
         text: "Le build échoue sur deux erreurs de type.",
       }),
+      e("session.step.streamed", 10_600, { ...s, assistantMessageID: "m2" }),
       e("session.step.ended", 11_000, {
         ...s,
         assistantMessageID: "m2",
@@ -179,7 +182,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
         ...s,
         assistantMessageID: "m3",
         agent: "build",
-        model: { id: "claude-opus" },
+        model: { id: "claude-opus", providerID: "anthropic" },
         started: at(20_100),
       }),
       e("session.tool.input.started", 20_200, {
@@ -194,6 +197,7 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
         id: "c5",
         input: { filePath: "/repo/src/a.ts", oldString: "x: string", newString: "x: number" },
       }),
+      e("session.step.streamed", 20_450, { ...s, assistantMessageID: "m3" }),
       e("session.tool.success", 20_600, {
         ...s,
         assistantMessageID: "m3",
@@ -211,6 +215,9 @@ export function scenario(options: { finished?: boolean } = {}): BusEvent[] {
     );
   return events;
 }
+
+export const modelInfo = (providerID: string) =>
+  providerID === "ollama" ? { local: true, context: 32_768 } : { local: false, context: 200_000 };
 
 /** Feeds a scenario to a store; prompts go through the prompt hook path. */
 export function replay(

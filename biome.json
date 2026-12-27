@@ -8,10 +8,11 @@
   "files": {
     "includes": [
       "**",
+      "!!.opencode",
       "!!dist",
       "!!node_modules",
       "!!package-artifacts",
-      "!!rune/opencode-trajectoire/palette.js"
+      "!!rune/opencode-observabilite/palette.js"
     ]
   },
   "formatter": {

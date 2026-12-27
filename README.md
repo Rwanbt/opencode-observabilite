@@ -1,4 +1,4 @@
-# OpenCode Trajectoire
+# OpenCode Observabilité
 
 Voir ce que fait l’IA dans une session OpenCode : chaque demande, requête au modèle, appel
 d’outil, sous-agent, permission et erreur, sur une **frise chronologique navigable** et dans
@@ -6,12 +6,69 @@ un **registre détaillé**, à la manière de Langfuse et du harness DeepSeek, a
 natif du panneau Contexte de Rune.
 
 <p align="center">
-  <img src="docs/panel-dark.png" width="440" alt="Panneau Trajectoire en thème sombre : en-tête, frise et chronologie d’une session fictive">
+  <img src="docs/panel-dark.png" width="440" alt="panneau Observabilité en thème sombre : en-tête, frise et chronologie d’une session fictive">
   <img src="docs/panel-light.png" width="440" alt="Le même panneau en thème clair">
 </p>
 
 > Toutes les captures sont rendues à partir d’une **session fictive**
 > (`tests/fixtures/scenario.ts`), jamais à partir de vraies sessions.
+
+## Vitesse des modèles, locaux et cloud
+
+<p align="center">
+  <img src="docs/panel-models.png" width="440" alt="Page Modèles : machine locale puis vitesse par modèle (données fictives)">
+</p>
+
+- **Sous l’en-tête de la trace** : vitesse d’**écriture** et de **lecture** de la dernière
+  requête (estimée en direct pendant la génération, seulement si
+  le fournisseur diffuse le texte au fil de l’eau), premier token, remplissage du contexte
+  et historique.
+- **Page Modèles** : moyennes, record, premier token, cache, tokens, coût, erreurs et nouveaux
+  essais par modèle, sur la session et ses sous-agents, avec un filtre Local / Cloud.
+- **Ma machine** : VRAM, charge et température (`nvidia-smi`), modèles chargés par Ollama,
+  LM Studio ou llama.cpp (quantification, contexte, part sur GPU ; vitesses mesurées par
+  llama.cpp s’il est lancé avec `--metrics`).
+
+| Surnom | Écriture (tok/s) |
+|---|---|
+| Tortue | moins de 10 |
+| Marcheur | 10 à 30 |
+| Vélo | 30 à 80 |
+| Voiture | 80 à 200 |
+| Fusée | 200 et plus |
+
+**Comment lire ces chiffres.** Ils sont calculés à partir des horodatages d’OpenCode, pas par
+le moteur : la lecture (tokens non mis en cache ÷ attente du premier token) inclut le réseau,
+la file d’attente et le chargement du modèle, et devient trop flatteuse si le serveur ne
+signale pas son cache. Rien n’est affiché quand la mesure n’aurait pas de sens (très courtes
+réponses, réflexion facturée mais non diffusée). « Local » désigne un fournisseur dont
+l’adresse est la machine ou le réseau privé. La sonde ne fait que des lectures (`GET`) sur ces
+adresses, et sur les ports par défaut d’Ollama et de LM Studio.
+
+## Trace complète et export
+
+Chaque session a un journal (`<session>.journal.jsonl`) qui n’est jamais élagué : tous les
+événements avec leur contenu entier, les mesures de chaque requête, et ce que le modèle reçoit
+(prompt système et outils quand ils changent, options à chaque requête). Le panneau n’affiche que
+les 600 actions les plus récentes ; le journal et l’export les ont toutes.
+
+**Exporter** (en haut du panneau) écrit dans le dossier Téléchargements un JSON contenant la
+conversation telle qu’OpenCode la garde, puis, pour la session et ses sous-agents, la trace et le
+journal, les statistiques par modèle et l’état de la machine. Les sessions antérieures à cette
+version n’ont pas de journal : leur conversation reste exportée en entier.
+
+## Confidentialité et limites
+
+- Aucun secret reconnu n’est écrit : mots de passe et clés connus de la machine (variables
+  d’environnement, service OpenCode, fournisseurs), formes courantes de jetons et de clés, et
+  **aucune sortie** des appels qui lisent un fichier de secrets (`.env`, clés, identifiants).
+- Limite : un secret sans forme reconnaissable, affiché par une commande quelconque ou tapé dans
+  une demande, peut passer. Relisez un export avant de le partager.
+- La base d’OpenCode garde, elle, les conversations telles quelles.
+- Un seul service OpenCode doit écrire dans le dossier des traces.
+- Supprimer une session efface sa trace, son journal et ses statistiques.
+- Un proxy local vers un service distant est compté comme « Local ». Si seul un résumé du
+  raisonnement est diffusé, la vitesse d’écriture est surestimée.
 
 ## Ce que montre le panneau
 
@@ -58,15 +115,15 @@ couleur ; chaque élément interactif a un libellé accessible et se focalise au
 ## Architecture
 
 - **Plugin serveur** (`src/`) : écoute le bus d’événements OpenCode V2 et construit pour
-  chaque session une trajectoire avec durées, tokens, coût et erreurs. Aucune requête au
-  modèle, rien n’est ajouté au contexte. RPC `erwan.opencode-trajectoire` : `trace`
-  (incrémental via `since`), `detail` (texte intégral d’une action) et `stats`.
-- **Stockage** : `~/.local/share/opencode-trajectoire/traces/` (ou
-  `$OPENCODE_TRAJECTOIRE_DIR`), fichiers en `0600`. La trace garde des aperçus bornés
+  chaque session une trace avec durées, tokens, coût et erreurs. Aucune requête au
+  modèle, rien n’est ajouté au contexte. RPC `erwan.opencode-observabilite` : `trace`
+  (incrémental via `since`), `detail` (texte intégral d’une action) `models` (modèles de la session), `export`, `machine` (sonde locale) et `stats`.
+- **Stockage** : `~/.local/share/opencode-observabilite/traces/` (ou
+  `$OPENCODE_OBSERVABILITE_DIR`), fichiers en `0600`, supprimer une session efface sa trace. La trace garde des aperçus bornés
   (4 000 caractères) ; le texte intégral des 300 dernières actions longues va dans un fichier
   `<session>.detail` à côté.
-- **Panneau Rune** (`rune/opencode-trajectoire`) : bouton **Trace** dans l’en-tête de
-  session et panneau latéral **Trajectoire**, rafraîchi automatiquement.
+- **Panneau Rune** (`rune/opencode-observabilite`) : bouton **Trace** dans l’en-tête de
+  session et panneau latéral **Observabilité**, rafraîchi automatiquement.
 
 ## Installation locale
 
@@ -77,7 +134,7 @@ node scripts/install-local.mjs --reload /chemin/du/projet   # --profile, --confi
 
 Le script recharge le service OpenCode pour les dossiers passés à `--reload` (le dossier
 courant par défaut) : redémarrer Rune seul ne recharge pas les plugins serveur. Activez
-ensuite « OpenCode Trajectoire » dans Rune.
+ensuite « OpenCode Observabilité » dans Rune.
 
 ## Développement
 

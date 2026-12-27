@@ -9,7 +9,7 @@ import { chromium } from "playwright-core";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TrajectoryStore, view } from "../../src/trajectory.js";
-import { replay, scenario, T0 } from "../fixtures/scenario.js";
+import { modelInfo, replay, scenario, T0 } from "../fixtures/scenario.js";
 import { findAll, mount, toHtml } from "../rune/harness.js";
 import { headlessShell } from "./chromium.js";
 
@@ -37,6 +37,7 @@ async function render(state: {
   dialog?: boolean;
 }) {
   const store = new TrajectoryStore();
+  store.modelInfo = modelInfo;
   replay(store, scenario({ finished: state.finished }));
   const m = mount({
     theme: state.theme,

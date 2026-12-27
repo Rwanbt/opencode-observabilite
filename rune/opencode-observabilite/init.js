@@ -7,6 +7,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const palette = require("./palette");
+const speed = require("./speed");
 
 // Typography and dividers from Context's tab_shared.js.
 const LINE = Object.freeze({ size: 13, weight: "regular", lineHeight: 16, tracking: -0.04 });
@@ -38,9 +39,19 @@ const TRAY = Object.freeze({
 const CORNER = 5.5;
 const DIM_SEL = 0.54;
 
-const RPC = "erwan.opencode-trajectoire";
+const RPC = "erwan.opencode-observabilite";
 const POLL_MS = 1500;
 const INSPECT_LINES = 12;
+const OVERVIEW_MS = 5000;
+const PAGES = [
+  { id: "trace", label: "Trace" },
+  { id: "models", label: "Modèles" },
+];
+const SCOPES = [
+  { id: "all", label: "Tous", test: () => true },
+  { id: "local", label: "Local", test: (m) => m.local === true },
+  { id: "cloud", label: "Cloud", test: (m) => m.local === false },
+];
 
 // Canonical Desktop icons, as in Context's CAT_ICON.
 const CAT_ICON = {
@@ -79,8 +90,19 @@ const KIND = {
   compaction: "Compaction",
   retry: "Nouvel essai",
 };
-const DONE = { running: "En cours", ok: "Terminé", error: "Terminé avec erreurs" };
-const STATUS = { running: "En cours", waiting: "En attente", ok: "Réussi", error: "Erreur" };
+const DONE = {
+  running: "En cours",
+  ok: "Terminé",
+  error: "Terminé avec erreurs",
+  stopped: "Interrompu",
+};
+const STATUS = {
+  running: "En cours",
+  waiting: "En attente",
+  ok: "Réussi",
+  error: "Erreur",
+  stopped: "Interrompu",
+};
 const FILTERS = [
   { id: "all", label: "Tout", test: () => true },
   { id: "tools", label: "Outils", test: (s) => s.kind === "tool" || s.kind === "shell" },
@@ -168,8 +190,8 @@ function modeBtn(key, label, active, onPress, help, disabled = false) {
         size: 11,
         weight: active ? "medium" : "regular",
         lineHeight: 14,
-        color: active ? "text-muted" : "text-faint",
-        opacity: disabled ? 0.35 : active ? 0.92 : 0.6,
+        color: active ? "text-chrome" : "text-faint",
+        opacity: disabled ? 0.45 : active ? 0.92 : 0.9,
         noWrap: true,
       }),
     ],
@@ -208,7 +230,12 @@ module.exports = plugin.defineWindow((ctx) => {
     hover: undefined,
     tab: undefined,
     wrap: true,
+    page: "trace",
+    scope: "all",
   };
+  // This session's models and the local machine, read only while the Models page is shown.
+  let overview = { next: 0 };
+  let exporting;
   // Full inputs and outputs fetched on demand, by "session\nspan".
   const details = new Map();
   const dialog = ctx.GetService("Dialog");
@@ -255,6 +282,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const data = response.json?.output;
         if (!response.ok || !data || !Number.isFinite(data.now)) throw new Error("trace");
         if (!data.unchanged) entry.data = data.trace;
+        const running = data.live && entry.data?.spans.find((x) => x.id === data.live.id);
+        if (running) Object.assign(running, data.live);
         entry.version = data.version;
         entry.loaded = true;
         entry.offset = data.now - system.Now();
@@ -271,7 +300,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function fullDetail(s, sessionId, span) {
     if (!span.truncated) return { state: "ready", data: span };
-    const key = `${sessionId}\n${span.id}`;
+    // Keyed by status: what was read while the call ran is read again once it ends.
+    const key = `${sessionId}\n${span.id}\n${span.status}`;
     let entry = details.get(key);
     if (!entry) {
       entry = { state: "loading", data: span };
@@ -297,7 +327,191 @@ module.exports = plugin.defineWindow((ctx) => {
     return entry;
   }
 
+  function readOverview(s) {
+    changed.Version();
+    const key = `${s.serverId}\n${s.directory}\n${s.id}`;
+    if (overview.key !== key) overview = { key, next: 0 };
+    const entry = overview;
+    if (entry.busy || system.Now() < entry.next) return entry;
+    entry.busy = true;
+    task.defer(async () => {
+      const call = async (method, input) => {
+        const response = await server.RpcAsync(RPC, method, input, {
+          server: s.serverId,
+          directory: s.directory,
+          timeout: 10,
+        });
+        if (!response.ok || !response.json?.output) throw new Error(method);
+        return response.json.output;
+      };
+      const [models, machine] = await Promise.allSettled([
+        call("models", { sessionID: s.id }),
+        call("machine", {}),
+      ]);
+      if (models.status === "fulfilled") entry.models = models.value.models;
+      entry.machine = machine.status === "fulfilled" ? machine.value : undefined;
+      entry.failed = models.status === "rejected";
+      entry.machineFailed = machine.status === "rejected";
+      entry.busy = false;
+      entry.next = system.Now() + OVERVIEW_MS;
+      if (!disposed) fire();
+    });
+    return entry;
+  }
+
+  function modelsPage(s, width) {
+    const data = readOverview(s);
+    const out = [];
+    const scope = SCOPES.find((x) => x.id === view.scope) || SCOPES[0];
+    // The machine matters only for the local models this session actually used.
+    const local = new Set((data.models || []).filter((m) => m.local).map((m) => m.providerID));
+    if (local.size)
+      out.push(
+        speed.machineCard(
+          data.machine && {
+            ...data.machine,
+            servers: data.machine.servers.filter((x) => x.providers.some((p) => local.has(p))),
+          },
+          width,
+          data.machineFailed,
+        ),
+      );
+    out.push(
+      sectionHeader(
+        ui.text("Modèles de cette session", { ...SUB, color: "text-muted" }),
+        ui.row(
+          { gap: 2 },
+          SCOPES.map((x) =>
+            modeBtn(
+              `scope-${x.id}`,
+              x.label,
+              view.scope === x.id,
+              () => {
+                view.scope = x.id;
+                fire();
+              },
+              `Modèles : ${x.label}`,
+            ),
+          ),
+        ),
+        undefined,
+        width < 380,
+      ),
+    );
+    const models = (data.models || []).filter(scope.test);
+    const best =
+      Math.max(0, ...models.map((m) => (m.writeMs ? m.writeTokens / m.writeMs : 0))) * 1000;
+    const money = (n) => ctx.GetService("I18n").Number(n, { style: "currency" });
+    for (const m of models) out.push(speed.modelCard(m, best, width, count, money));
+    if (data.failed && models.length)
+      out.push(
+        ui.text("Actualisation impossible : dernières statistiques reçues.", {
+          ...MICRO,
+          color: "status-warning",
+          w: "full",
+          wrap: true,
+        }),
+      );
+    if (!models.length)
+      out.push(
+        statusCard("models-empty", [
+          ui.text(
+            data.failed
+              ? "Statistiques indisponibles : rechargez le service OpenCode."
+              : data.models?.length
+                ? `Aucun modèle ${scope.label.toLowerCase()} mesuré pour l’instant.`
+                : data.models
+                  ? "Aucune mesure pour l’instant : elles commencent à la prochaine réponse d’un modèle."
+                  : "Lecture des statistiques…",
+            { ...SUB, color: "text-muted", wrap: true, textAlign: "center" },
+          ),
+        ]),
+      );
+    return out;
+  }
+
+  // The conversation as OpenCode stores it, page by page, plus everything the plugin recorded.
+  async function exportSession(s) {
+    const where = { server: s.serverId, directory: s.directory, timeout: 60 };
+    const call = async (step, body) => {
+      const input = { sessionID: s.id, step, ...body };
+      const response = await server.RpcAsync(RPC, "export", input, where);
+      if (!response.ok || !response.json?.output?.path) throw new Error("export");
+      return response.json.output.path;
+    };
+    const get = async (url) => {
+      const response = await server.RequestAsync("GET", url, null, where);
+      if (!response.ok || !response.json) throw new Error("session");
+      return response.json;
+    };
+    const toast = ctx.GetService("Toast");
+    try {
+      const info = await get(`/api/session/${s.id}`);
+      const path = await call("start", { info: info.data ?? info });
+      let cursor;
+      do {
+        const query = cursor ? `cursor=${encodeURIComponent(cursor)}` : "order=asc";
+        const page = await get(`/api/session/${s.id}/message?limit=20&${query}`);
+        await call("messages", { path, messages: page.data ?? [] });
+        cursor = page.data?.length ? page.cursor?.next : undefined;
+      } while (cursor);
+      await call("end", { path });
+      toast?.Info("Session exportée", path);
+    } catch {
+      toast?.Error("Export impossible", "Vérifiez que le service OpenCode répond, puis réessayez.");
+    }
+    exporting = undefined;
+    if (!disposed) fire();
+  }
+
+  function startExport(s) {
+    if (exporting) return;
+    exporting = s.id;
+    task.defer(() => exportSession(s));
+    fire();
+  }
+
+  // A segmented control: the two pages must be found at a glance, unlike the quiet filters.
+  const pageTabs = () =>
+    ui.row(
+      { key: "pages", w: "full", gap: 2, pad: 2, radius: 6, fill: "surface-1" },
+      PAGES.map((p) => {
+        const active = view.page === p.id;
+        return ui.row(
+          {
+            key: `page-${p.id}`,
+            role: "button",
+            focusable: true,
+            grow: 1,
+            h: 24,
+            center: true,
+            radius: 4,
+            cursor: "pointer",
+            fill: active ? "surface-3" : undefined,
+            hover: active ? undefined : "surface-hover",
+            label: `Page ${p.label}`,
+            help: `Page ${p.label}`,
+            selected: active,
+            onPress: () => {
+              view.page = p.id;
+              overview.next = 0;
+              fire();
+            },
+          },
+          [
+            ui.text(p.label, {
+              ...SUB,
+              weight: active ? "medium" : "regular",
+              color: active ? "text-chrome" : "text-muted",
+              noWrap: true,
+            }),
+          ],
+        );
+      }),
+    );
+
   function openDetail(id) {
+    for (const [key, entry] of details) if (entry.state === "failed") details.delete(key);
     view.selected = id;
     view.tab = undefined;
     dialog?.Open("detail", { id });
@@ -324,9 +538,11 @@ module.exports = plugin.defineWindow((ctx) => {
       ? undefined
       : trace.status === "running"
         ? "running"
-        : trace.totals.errors || trace.status === "error"
-          ? "error"
-          : "ok";
+        : trace.status === "stopped"
+          ? "stopped"
+          : trace.totals.errors || trace.status === "error"
+            ? "error"
+            : "ok";
 
   // Ordered records the user can navigate, after the active filter; subagent records follow
   // their parent call so Previous/Next walks the tree in reading order.
@@ -371,12 +587,12 @@ module.exports = plugin.defineWindow((ctx) => {
       const { trace, duration } = state(s);
       const st = statusOf(trace);
       const label = trace
-        ? `Trajectoire : ${plural(trace.totals.steps, "étape")}, ${plural(trace.totals.tools, "outil")}, ${ms(duration)}${trace.totals.errors ? `, ${plural(trace.totals.errors, "erreur")}` : ""}`
-        : "Trajectoire de l’IA";
+        ? `Observabilité : ${plural(trace.totals.steps, "étape")}, ${plural(trace.totals.tools, "outil")}, ${ms(duration)}${trace.totals.errors ? `, ${plural(trace.totals.errors, "erreur")}` : ""}`
+        : "Observabilité de l’IA";
       const lead =
         st === "running"
           ? ui.loader({ size: 14 })
-          : ui.icon(st === "error" ? "warning" : "timeline", {
+          : ui.icon("outline-eye", {
               size: 14,
               color: st === "error" ? "status-danger" : "icon-weak",
             });
@@ -392,7 +608,7 @@ module.exports = plugin.defineWindow((ctx) => {
       return ui.row({ align: "center" }, [
         ui.row(
           {
-            key: `trajectoire-meter-${s.id}`,
+            key: `observabilite-meter-${s.id}`,
             role: "button",
             focusable: true,
             h: 28,
@@ -471,7 +687,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
       ui.row(
         {
-          key: "trajectoire-read",
+          key: "observabilite-read",
           role: "button",
           focusable: true,
           h: 24,
@@ -480,15 +696,15 @@ module.exports = plugin.defineWindow((ctx) => {
           radius: 4,
           hover: "surface-hover",
           hoverTransition: 0.18,
-          label: "Actualiser la trajectoire",
-          help: "Actualiser la trajectoire",
+          label: "Actualiser la trace",
+          help: "Actualiser la trace",
           onPress: () => {
             read(s, true);
             fire();
           },
         },
         [
-          ui.text(entry.busy ? "Lecture…" : "Actualiser", {
+          ui.text(entry.busy ? "Patientez…" : "Actualiser", {
             size: 11,
             color: "text-faint",
             noWrap: true,
@@ -542,7 +758,33 @@ module.exports = plugin.defineWindow((ctx) => {
       ]).join(" · "),
       { ...MICRO, tabular: true, color: "text-faint", truncate: true, shrink: true, minW: 0 },
     );
-    return ui.col({ key: "u-head", w: "full", gap: 8 }, [headTop, rail, meta]);
+    const foot = ui.row({ w: "full", align: "center", gap: 8 }, [
+      ui.row({ grow: 1, shrink: true, minW: 0 }, [meta]),
+      ui.row(
+        {
+          key: "observabilite-export",
+          role: "button",
+          focusable: true,
+          h: 24,
+          px: 7,
+          center: true,
+          radius: 4,
+          hover: "surface-hover",
+          hoverTransition: 0.18,
+          label: "Exporter la session et ses traces en JSON",
+          help: "Exporter la session et ses traces en JSON (dossier Téléchargements)",
+          onPress: () => startExport(s),
+        },
+        [
+          ui.text(exporting === s.id ? "Export…" : "Exporter", {
+            size: 11,
+            color: "text-faint",
+            noWrap: true,
+          }),
+        ],
+      ),
+    ]);
+    return ui.col({ key: "u-head", w: "full", gap: 8 }, [headTop, rail, foot]);
   }
 
   // ---------------------------------------------------------------- 2. timeline tray
@@ -703,6 +945,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const hov = view.hover;
     const color = (x) => {
       if (x.status === "error") return "status-danger";
+      if (x.status === "stopped") return "status-warning";
       if (x.kind === "step") return palette.cat(pal, "agents").dotHex;
       if (x.kind === "user") return palette.cat(pal, "chat").dotHex;
       if (x.kind === "permission") return palette.cat(pal, "reserve").dotHex;
@@ -1270,7 +1513,11 @@ module.exports = plugin.defineWindow((ctx) => {
       drillField(
         "Statut",
         STATUS[span.status],
-        span.status === "error" ? "status-danger" : undefined,
+        span.status === "error"
+          ? "status-danger"
+          : span.status === "stopped"
+            ? "status-warning"
+            : undefined,
       ),
       drillField("Tour", String(span.turn)),
       drillField("Début", `+${ms(span.start - trace.start)}`),
@@ -1475,10 +1722,14 @@ module.exports = plugin.defineWindow((ctx) => {
               noWrap: true,
             }),
             width >= 300 &&
-              rText(error ? "erreur" : share, 36, {
+              rText(error ? "erreur" : span.status === "stopped" ? "arrêt" : share, 36, {
                 ...MICRO,
                 tabular: true,
-                color: error ? "status-danger" : "text-faint",
+                color: error
+                  ? "status-danger"
+                  : span.status === "stopped"
+                    ? "status-warning"
+                    : "text-faint",
                 opacity: alpha,
                 noWrap: true,
               }),
@@ -1491,9 +1742,11 @@ module.exports = plugin.defineWindow((ctx) => {
   function requestRow(step, index, now) {
     const t = step.tokens;
     const bits = compact([
+      step.speed?.write && speed.tps(step.speed.write),
       step.name,
       t && `${count(t.input + t.cacheRead + t.cacheWrite)} lus`,
       t && `${count(t.output + t.reasoning)} générés`,
+      step.speed?.read && `lit ${speed.tps(step.speed.read)}`,
       step.firstToken && `1er token ${ms(step.firstToken - step.start)}`,
     ]);
     return ui.row(
@@ -1655,10 +1908,10 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (trace.dropped)
       out.push(
-        ui.text(`${plural(trace.dropped, "action ancienne")} non conservée(s)`, {
-          ...MICRO,
-          color: "text-faint",
-        }),
+        ui.text(
+          `${plural(trace.dropped, "action ancienne")} hors du panneau : présentes dans l’export`,
+          { ...MICRO, color: "text-faint", w: "full", wrap: true },
+        ),
       );
     return out;
   }
@@ -1900,12 +2153,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
   ctx.AddPanel({
     id: "main",
-    title: "Trajectoire",
-    icon: "status",
+    title: "Observabilité",
+    icon: "outline-eye",
     description: "Chronologie navigable des actions de l’IA",
-    mobile: { title: "Trajectoire", order: 42, kind: "menu", icon: "status" },
+    mobile: { title: "Observabilité", order: 42, kind: "menu", icon: "status" },
     label: () =>
-      ui.text("Trajectoire", {
+      ui.text("Observabilité", {
         ...LINE,
         color: "text-muted",
         truncate: true,
@@ -1920,19 +2173,20 @@ module.exports = plugin.defineWindow((ctx) => {
       const width = props.width || 440;
       const padX = width < 380 ? 14 : 20;
       const innerW = Math.max(210, Math.floor(width - padX * 2));
-      const body = [];
-      if (!trace) {
+      const body = [pageTabs()];
+      if (view.page === "models") body.push(...modelsPage(s, innerW));
+      else if (!trace) {
         if (entry.failed)
           body.push(
             statusCard("u-error", [
-              ui.text("Trajectoire indisponible", { ...LINE_MED, color: "text-chrome" }),
+              ui.text("Observabilité indisponible", { ...LINE_MED, color: "text-chrome" }),
               ui.text(
                 "Le plugin serveur ne répond pas. Vérifiez qu’il figure dans « plugins » de la config OpenCode, puis rechargez le service OpenCode.",
                 { ...MICRO, color: "text-faint", wrap: true, textAlign: "center" },
               ),
               ui.row(
                 {
-                  key: "trajectoire-read",
+                  key: "observabilite-read",
                   role: "button",
                   focusable: true,
                   h: 24,
@@ -1954,17 +2208,19 @@ module.exports = plugin.defineWindow((ctx) => {
         else if (entry.busy || (entry.version === undefined && !entry.loaded))
           body.push(
             statusCard("u-loading", [
-              ui.text("Lecture de la trajectoire…", { ...SUB, color: "text-muted" }),
+              ui.text("Lecture de la trace…", { ...SUB, color: "text-muted" }),
             ]),
           );
         else
           body.push(
             statusCard("u-empty", [
               ui.text("Aucune action pour l’instant", { ...LINE_MED, color: "text-chrome" }),
-              ui.text(
-                "La trajectoire apparaît dès la prochaine action de l’IA dans cette session.",
-                { ...SUB, color: "text-muted", wrap: true, textAlign: "center" },
-              ),
+              ui.text("La trace apparaît dès la prochaine action de l’IA dans cette session.", {
+                ...SUB,
+                color: "text-muted",
+                wrap: true,
+                textAlign: "center",
+              }),
             ]),
           );
       } else {
@@ -1986,7 +2242,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 borderWidth: 0.5,
               },
               [
-                ui.text("Actualisation impossible : affichage de la dernière trajectoire reçue.", {
+                ui.text("Actualisation impossible : affichage de la dernière trace reçue.", {
                   ...MICRO,
                   color: "status-warning",
                   wrap: true,
@@ -1997,16 +2253,22 @@ module.exports = plugin.defineWindow((ctx) => {
               ],
             ),
           );
+        body.push(speed.speedCard(trace, now, innerW));
         body.push(...frise(trace, pal, innerW, now, list));
         body.push(...ledger(list, trace, pal, now, innerW));
       }
       return ui.col(
-        { key: "trajectoire-tab", w: "full", h: "full", pt: props.placement === "mobile" ? 0 : 6 },
+        {
+          key: "observabilite-tab",
+          w: "full",
+          h: "full",
+          pt: props.placement === "mobile" ? 0 : 6,
+        },
         [
-          ui.col({ key: "trajectoire-scroll", w: "full", grow: 1, minH: 0, scrollY: true }, [
+          ui.col({ key: "observabilite-scroll", w: "full", grow: 1, minH: 0, scrollY: true }, [
             ui.col(
-              { key: "trajectoire-content", w: "full", px: padX, pt: 10, pb: 18, gap: 9 },
-              body,
+              { key: "observabilite-content", w: "full", px: padX, pt: 10, pb: 18, gap: 9 },
+              compact(body),
             ),
           ]),
         ],

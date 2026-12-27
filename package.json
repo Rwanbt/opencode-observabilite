@@ -1,8 +1,8 @@
 {
-  "name": "opencode-trajectoire",
+  "name": "opencode-observabilite",
   "version": "0.1.0",
   "packageManager": "pnpm@11.0.0",
-  "description": "Trajectoire des actions de l'IA dans OpenCode : étapes, outils, sous-agents, tokens et coûts, dans un panneau Rune.",
+  "description": "Observabilité des modèles et des actions de l'IA dans OpenCode : vitesse, étapes, outils, sous-agents, tokens et coûts, dans un panneau Rune.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

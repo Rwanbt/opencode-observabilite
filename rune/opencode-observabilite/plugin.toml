@@ -1,0 +1,6 @@
+id = "opencode-observabilite"
+name = "OpenCode Observabilité"
+version = "0.1.0"
+contract = "1.16"
+entry = "init.js"
+description = "Observabilité des modèles et des actions de l’IA : vitesse, étapes, outils, sous-agents, tokens et coûts."

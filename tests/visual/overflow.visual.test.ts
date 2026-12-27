@@ -5,9 +5,10 @@
 
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TrajectoryStore, view } from "../../src/trajectory.js";
-import { replay, scenario, T0 } from "../fixtures/scenario.js";
+import { TrajectoryStore } from "../../src/trajectory.js";
+import { modelInfo, replay, scenario } from "../fixtures/scenario.js";
 import { findAll, mount, type Node, toHtml } from "../rune/harness.js";
+import { overviewRpc } from "../rune/overview.js";
 import { headlessShell } from "./chromium.js";
 
 const executablePath = headlessShell();
@@ -24,6 +25,7 @@ for (const w of [260, 300, 340, 440])
     { w, press: [] },
     { w, press: ["rec-c2"] },
     { w, press: zoom },
+    { w, press: ["page-models"] },
     { w, press: ["rec-sub:ses_child", "band-2"] },
     { w, press: [], finished: false },
     { w: w + 200, press: ["rec-c2", "insp-open"], dialog: true },
@@ -33,18 +35,11 @@ describe.skipIf(!executablePath)("Rune panel containment", () => {
   for (const st of states)
     it(`${st.w} px ${st.dialog ? "dialog" : st.press.join(",") || "default"}${st.finished === false ? " running" : ""}`, async () => {
       const store = new TrajectoryStore();
+      store.modelInfo = modelInfo;
       replay(store, scenario({ finished: st.finished }));
       const m = mount({
         now: 5_000_000,
-        rpc: async (_m, input) => ({
-          ok: true,
-          json: {
-            output: {
-              trace: view(store, (input as { sessionID: string }).sessionID),
-              now: T0 + 30_000,
-            },
-          },
-        }),
+        rpc: overviewRpc(store),
       });
       m.panel({ width: st.w });
       await m.flush();
@@ -53,6 +48,8 @@ describe.skipIf(!executablePath)("Rune panel containment", () => {
       for (const key of st.press) {
         const n = find(m.panel({ width: st.w }), key) ?? find(m.dialog(), key);
         (n.props.onPress as () => void)();
+        m.panel({ width: st.w });
+        await m.flush();
       }
       const page = await browser.newPage({ viewport: { width: st.w, height: 900 } });
       await page.setContent(

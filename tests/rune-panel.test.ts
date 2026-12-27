@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { mergeStats } from "../src/metrics.js";
 import { TrajectoryStore, view } from "../src/trajectory.js";
-import { PARENT, replay, scenario, T0 } from "./fixtures/scenario.js";
+import { modelInfo, PARENT, replay, scenario, T0 } from "./fixtures/scenario.js";
 import { findAll, mount, type Node, serialize, texts } from "./rune/harness.js";
 
 function server(finished = true) {
   const store = new TrajectoryStore();
+  store.modelInfo = modelInfo;
   replay(store, scenario({ finished }));
   const version = store.get(PARENT)?.updatedAt ?? 0;
   return async (method: string, input: unknown) => {
@@ -54,8 +56,8 @@ describe("Rune header button", () => {
   it("summarizes in words and opens the side panel", async () => {
     const m = await mounted();
     const button = findAll(m.header(), (n) => n.props.role === "button")[0];
-    expect(texts(button)).toEqual(["warning", "Trace 5"]);
-    expect(button.props.label).toBe("Trajectoire : 3 étapes, 5 outils, 21 s, 1 erreur");
+    expect(texts(button)).toEqual(["outline-eye", "Trace 5"]);
+    expect(button.props.label).toBe("Observabilité : 3 étapes, 5 outils, 21 s, 1 erreur");
     press(button);
     expect(m.toggles).toEqual([["main", { sessionId: PARENT, pane: "side" }]]);
   });
@@ -64,7 +66,7 @@ describe("Rune header button", () => {
 describe("Rune trajectory panel", () => {
   it("shows a status in words, not only colour", async () => {
     const t = texts((await mounted()).panel());
-    expect(t.slice(0, 4)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
+    expect(t.slice(2, 6)).toEqual(["warning", "21 s", "Terminé avec erreurs", "11 actions"]);
     expect(t).toContain("build · claude-opus · 75 k lus · 1.8 k générés · $0.083");
   });
 
@@ -264,6 +266,7 @@ describe("Rune trajectory panel", () => {
 
   it("shows new records as soon as the server has them", async () => {
     const store = new TrajectoryStore();
+    store.modelInfo = modelInfo;
     replay(store, scenario({ finished: false }));
     const m = await mounted({
       rpc: async (_m, input) => ({
@@ -296,7 +299,7 @@ describe("Rune trajectory panel", () => {
       rpc: async () => ({ ok: true, json: { output: { trace: null, now: 1 } } }),
     });
     expect(texts(empty.panel())).toContain(
-      "La trajectoire apparaît dès la prochaine action de l’IA dans cette session.",
+      "La trace apparaît dès la prochaine action de l’IA dans cette session.",
     );
     const down = await mounted({ rpc: async () => ({ ok: false }) });
     expect(texts(down.panel()).join(" ")).toContain("Le plugin serveur ne répond pas");
@@ -501,6 +504,84 @@ describe("Frieze pointer, wheel and touch", () => {
     expect(zoomText(m)).toBe("×2");
     key("0");
     expect(zoomText(m)).toBe("×1");
+  });
+});
+
+describe("Model speed", () => {
+  const rpc = () => {
+    const trace = server();
+    return async (method: string, input: unknown) => {
+      if (method === "trace") return trace(method, input);
+      const store = new TrajectoryStore();
+      store.modelInfo = modelInfo;
+      replay(store, scenario());
+      const output =
+        method === "models"
+          ? {
+              models: mergeStats(
+                [...store.traces.values()].flatMap((t) => Object.values(t.models ?? {})),
+              ),
+            }
+          : {
+              gpus: [{ name: "RTX 4070", usedMiB: 6144, totalMiB: 8192, temperature: 60 }],
+              servers: [
+                {
+                  url: "http://127.0.0.1:11434",
+                  providers: ["ollama"],
+                  kind: "ollama",
+                  models: [],
+                },
+              ],
+            };
+      return { ok: true, json: { output } };
+    };
+  };
+
+  it("shows the latest request's writing and reading speed above the frieze", async () => {
+    const m = await mounted();
+    const card = texts(byKey(m.panel(), "speed"));
+    expect(card).toContain("Écriture");
+    expect(card).toContain("Lecture");
+    expect(card.filter((t) => t.endsWith("tok/s")).length).toBeGreaterThan(0);
+  });
+
+  it("lists the models and the machine on their own page, filtered by place", async () => {
+    const m = await mounted({ rpc: rpc() });
+    press(byKey(m.panel(), "page-models"));
+    m.panel();
+    await m.flush();
+    const page = texts(m.panel());
+    expect(page).toContain("claude-opus");
+    expect(page).toContain("VRAM 6.0 / 8.0 Go · 60 °C");
+    expect(page).toContain("Aucun modèle chargé");
+    press(byKey(m.panel(), "scope-local"));
+    expect(texts(m.panel())).not.toContain("claude-opus");
+    press(byKey(m.panel(), "page-trace"));
+    expect(byKey(m.panel(), "speed")).toBeDefined();
+  });
+});
+
+describe("Session export", () => {
+  it("sends the conversation page by page and reports where the file is", async () => {
+    const steps: string[] = [];
+    const base = server();
+    const m = await mounted({
+      rpc: async (method: string, input: unknown) => {
+        if (method !== "export") return base(method, input);
+        steps.push((input as { step: string }).step);
+        return { ok: true, json: { output: { path: "/tmp/x.json" } } };
+      },
+      http: (url: string) =>
+        !url.includes("/message")
+          ? { data: { title: "T" } }
+          : url.includes("cursor=")
+            ? { data: [] }
+            : { data: [{}], cursor: { next: "p2" } },
+    });
+    press(byKey(m.panel(), "observabilite-export"));
+    await m.flush();
+    expect(steps).toEqual(["start", "messages", "messages", "end"]);
+    expect(m.toasts).toEqual([["Session exportée", "/tmp/x.json"]]);
   });
 });
 

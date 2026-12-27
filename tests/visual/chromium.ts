@@ -2,9 +2,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/** A Playwright headless shell from the local cache, or TRAJECTOIRE_CHROMIUM. */
+/** A Playwright headless shell from the local cache, or OBSERVABILITE_CHROMIUM. */
 export function headlessShell(): string | undefined {
-  if (process.env.TRAJECTOIRE_CHROMIUM) return process.env.TRAJECTOIRE_CHROMIUM;
+  if (process.env.OBSERVABILITE_CHROMIUM) return process.env.OBSERVABILITE_CHROMIUM;
   const cache = join(homedir(), ".cache", "ms-playwright");
   if (!existsSync(cache)) return undefined;
   for (const dir of readdirSync(cache)

@@ -1,6 +1,6 @@
 // Installs from this checkout: copies the Rune panel into the Rune profile and registers the
 // built server plugin in OpenCode's global config. Run "pnpm build" first.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -20,10 +20,12 @@ const data =
       ? join(homedir(), "Library", "Application Support")
       : env.XDG_DATA_HOME || join(homedir(), ".local", "share");
 const profile = resolve(values.profile || join(data, "rune-opencode"));
-const target = join(profile, "plugins", "opencode-trajectoire");
+const target = join(profile, "plugins", "opencode-observabilite");
 mkdirSync(target, { recursive: true });
-for (const name of ["init.js", "palette.js", "plugin.toml"])
-  copyFileSync(join(root, "rune", "opencode-trajectoire", name), join(target, name));
+// The panel under its former name would otherwise stay installed beside the new one.
+rmSync(join(profile, "plugins", "opencode-trajectoire"), { recursive: true, force: true });
+for (const name of ["init.js", "palette.js", "speed.js", "plugin.toml"])
+  copyFileSync(join(root, "rune", "opencode-observabilite", name), join(target, name));
 
 const configDir =
   env.OPENCODE_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");

@@ -4,6 +4,10 @@
  * so the server plugin only feeds events and the tests replay recorded sequences.
  */
 
+import type { Record_ } from "./journal.js";
+import { emptyStats, type ModelStats, record, type Speed, speedOf } from "./metrics.js";
+import { readsSecrets, redact, sanitize, WITHHELD } from "./redact.js";
+
 export type SpanKind =
   | "user"
   | "step"
@@ -17,7 +21,7 @@ export type SpanKind =
   | "compaction"
   | "retry";
 
-export type SpanStatus = "running" | "ok" | "error" | "waiting";
+export type SpanStatus = "running" | "ok" | "error" | "waiting" | "stopped";
 
 export type Tokens = {
   input: number;
@@ -50,6 +54,16 @@ export type Span = {
   cost?: number;
   /** First streamed token of a model step: splits waiting (TTFT) from generation. */
   firstToken?: number;
+  /** End of the model's stream: the step itself ends only once its tools have run. */
+  streamEnd?: number;
+  providerID?: string;
+  local?: boolean;
+  context?: number;
+  speed?: Speed;
+  /** Characters streamed so far by a running step, for a live estimate. */
+  liveChars?: number;
+  /** Fragments received: a provider that sends one per block gives no live speed. */
+  liveFragments?: number;
 };
 
 export type Trace = {
@@ -59,19 +73,26 @@ export type Trace = {
   title?: string;
   agent?: string;
   model?: string;
-  status: "idle" | "running" | "error";
+  status: "idle" | "running" | "error" | "stopped";
   start: number;
   end?: number;
   updatedAt: number;
   spans: Span[];
   turns: Turn[];
   dropped: number;
+  /** Totals per "provider/model", kept even when old spans are dropped. */
+  models?: Record<string, ModelStats>;
   totals: { cost: number; tokens: Tokens; steps: number; tools: number; errors: number };
 };
 
 export type Turn = { n: number; start: number; end?: number; prompt?: string };
 
-export type BusEvent = { type: string; created?: number; data?: Record<string, unknown> };
+export type BusEvent = {
+  id?: string;
+  type: string;
+  created?: number;
+  data?: Record<string, unknown>;
+};
 
 export const MAX_SPANS = 600;
 const PREVIEW = 140;
@@ -83,6 +104,17 @@ export const FULL = 200_000;
 export const MAX_FULL = 300;
 
 export type FullDetail = { input?: string; output?: string; error?: string };
+
+export type Live = Pick<Span, "id" | "firstToken" | "liveChars" | "liveFragments">;
+export type ModelInfo = { local?: boolean; context?: number };
+type Details = Map<string, FullDetail>;
+/** Recent event ids, to apply once an event delivered to several plugin instances. */
+const SEEN = 2000;
+const STALE_MS = 3_600_000;
+/** Events that carry nothing a later event does not repeat in full. */
+const NOISE = /\.(delta|progress|viewed)$|^session\.usage\.updated$/;
+/** Sessions whose full details stay in memory; the others are read again from disk. */
+const FULL_SESSIONS = 8;
 
 const FILE_TOOLS = new Set([
   "read",
@@ -148,7 +180,7 @@ export function preview(value: unknown, max = PREVIEW): string {
       text = String(value);
     }
   }
-  text = text.replace(/\s+/g, " ").trim();
+  text = redact(text).replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -172,7 +204,7 @@ export function detail(value: unknown, max = DETAIL): string | undefined {
       text = String(value);
     }
   }
-  text = text.trimEnd();
+  text = redact(text).trimEnd();
   if (!text) return undefined;
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -218,20 +250,48 @@ export class TrajectoryStore {
   readonly traces = new Map<string, Trace>();
   /** Tool names arrive on input.started or the tool hook, before or after the call event. */
   private toolNames = new Map<string, string>();
+  /** A subagent's prompt is only visible in the call that starts it. */
+  private agentPrompts = new Map<string, string>();
   private openStep = new Map<string, string>();
-  readonly full = new Map<string, Map<string, FullDetail>>();
+  readonly full = new Map<string, Details>();
+  /** Calls that read a secret file: their output is never kept. */
+  private secretCalls = new Set<string>();
+  private contexts = new Map<string, Record<string, string>>();
+  /** Set by the server plugin to keep the complete history. */
+  onRecord?: (sessionId: string, record: Record_) => void;
+  /** Set by the server plugin to read a saved session on first use. */
+  readTrace?: (sessionId: string) => Trace | undefined;
+  private seen = new Set<string>();
+  /** Set by the server plugin, which knows the providers. */
+  modelInfo?: (providerID: string, modelID: string) => ModelInfo | undefined;
+  /** Set by the server plugin to read a session's saved details on first use. */
+  readFull?: (sessionId: string) => Record<string, FullDetail> | undefined;
 
   constructor(
     private readonly onChange?: (trace: Trace) => void,
     private readonly onFull?: (sessionId: string, details: Map<string, FullDetail>) => void,
   ) {}
 
+  private details(sessionId: string): Details {
+    let map = this.full.get(sessionId);
+    if (!map) {
+      map = new Map(Object.entries(this.readFull?.(sessionId) ?? {}).slice(-MAX_FULL));
+      this.full.set(sessionId, map);
+      // Only when the details can be read back.
+      while (this.readFull && this.full.size > FULL_SESSIONS)
+        this.full.delete(this.full.keys().next().value as string);
+    } else {
+      this.full.delete(sessionId);
+      this.full.set(sessionId, map);
+    }
+    return map;
+  }
+
   /** The bounded preview for the trace; the full text is kept aside when it is longer. */
   private capture(sessionId: string, spanId: string, field: keyof FullDetail, value: unknown) {
     const full = detail(value, FULL);
     if (full === undefined || full.length <= DETAIL) return full;
-    const map = this.full.get(sessionId) ?? new Map<string, FullDetail>();
-    this.full.set(sessionId, map);
+    const map = this.details(sessionId);
     map.set(spanId, { ...map.get(spanId), [field]: full });
     while (map.size > MAX_FULL) map.delete(map.keys().next().value as string);
     this.onFull?.(sessionId, map);
@@ -255,7 +315,7 @@ export class TrajectoryStore {
   fullDetail(sessionId: string, spanId: string): FullDetail | null {
     const span = this.get(sessionId)?.spans.find((x) => x.id === spanId);
     if (!span) return null;
-    const kept = this.full.get(sessionId)?.get(spanId) ?? {};
+    const kept = this.details(sessionId).get(spanId) ?? {};
     return {
       input: kept.input ?? span.input,
       output: kept.output ?? span.output,
@@ -263,18 +323,43 @@ export class TrajectoryStore {
     };
   }
 
-  loadFull(sessionId: string, details: Record<string, FullDetail>) {
-    if (!details || typeof details !== "object") return;
-    this.full.set(sessionId, new Map(Object.entries(details).slice(-MAX_FULL)));
-  }
-
   get(sessionId: string): Trace | undefined {
+    if (!this.traces.has(sessionId)) {
+      const saved = this.readTrace?.(sessionId);
+      if (saved?.sessionId === sessionId) this.load(saved);
+    }
     return this.traces.get(sessionId);
   }
 
+  /** What a request sends the model, recorded each time it changes. */
+  context(
+    sessionId: string,
+    request: {
+      agent?: unknown;
+      model?: unknown;
+      system?: unknown;
+      tools?: unknown;
+      options?: unknown;
+    },
+    at = Date.now(),
+  ) {
+    const data: Record<string, unknown> = sanitize({ sessionID: sessionId, ...request });
+    const last = this.contexts.get(sessionId) ?? {};
+    const next: Record<string, string> = {};
+    // The system prompt and tools are large and rarely change: absent means as before.
+    for (const part of ["system", "tools"]) {
+      next[part] = JSON.stringify(data[part]) ?? "";
+      if (next[part] === last[part]) delete data[part];
+    }
+    this.contexts.set(sessionId, next);
+    this.onRecord?.(sessionId, { type: "request.context", created: at, data });
+  }
+
   /** Restores a saved trace, upgrading files written by earlier versions of the plugin. */
-  load(trace: Trace) {
+  load(trace: Trace, now = Date.now()) {
     if (trace?.version !== 1 || typeof trace.sessionId !== "string") return;
+    trace.totals ??= { cost: 0, tokens: zero(), steps: 0, tools: 0, errors: 0 };
+    trace.totals.tokens ??= zero();
     if (!Array.isArray(trace.spans)) trace.spans = [];
     if (!Array.isArray(trace.turns) || !trace.turns.length)
       trace.turns = [
@@ -286,15 +371,80 @@ export class TrajectoryStore {
       ];
     for (const span of trace.spans) span.turn ??= 1;
     trace.dropped ??= 0;
+    // Silent for an hour: the process stopped mid-run, and nothing will ever close it.
+    if (trace.status === "running" && now - trace.updatedAt > STALE_MS) {
+      trace.status = "stopped";
+      trace.end = trace.updatedAt;
+      for (const span of trace.spans) this.close(span, trace.updatedAt, "stopped");
+    }
+    const step = [...trace.spans]
+      .reverse()
+      .find((s) => s.kind === "step" && s.status === "running");
+    if (step) this.openStep.set(trace.sessionId, step.id);
     this.traces.set(trace.sessionId, trace);
   }
 
+  remove(sessionId: string) {
+    this.traces.delete(sessionId);
+    this.contexts.delete(sessionId);
+    this.full.delete(sessionId);
+    this.openStep.delete(sessionId);
+  }
+
+  private stats(trace: Trace, step: Span): ModelStats {
+    const providerID = step.providerID ?? "?";
+    const key = `${providerID}/${step.name}`;
+    trace.models ??= {};
+    trace.models[key] ??= emptyStats(providerID, step.name);
+    const stats = trace.models[key];
+    stats.local = step.local ?? stats.local;
+    stats.context = step.context ?? stats.context;
+    return stats;
+  }
+
+  private openStepOf(trace: Trace): Span | undefined {
+    return this.find(trace, this.openStep.get(trace.sessionId) ?? "");
+  }
+
+  /** Measures a finished request and adds it to its model's totals. */
+  private measure(trace: Trace, span: Span, at: number, error: boolean) {
+    const own = trace.spans.filter((s) => s.stepId === span.id);
+    const streamEnd = span.streamEnd ?? (own.some((s) => s.kind === "tool") ? undefined : at);
+    span.speed = speedOf({
+      start: span.start,
+      firstToken: span.firstToken,
+      streamEnd,
+      tokens: span.tokens,
+      hiddenReasoning: !!span.tokens?.reasoning && !own.some((s) => s.kind === "reasoning"),
+    });
+    delete span.liveChars;
+    delete span.liveFragments;
+    record(this.stats(trace, span), {
+      at,
+      speed: span.speed,
+      tokens: span.tokens,
+      cost: span.cost ?? 0,
+      error,
+    });
+  }
+
+  /** What a running request has streamed: sent with every read, without a new version. */
+  live(sessionId: string): Live | undefined {
+    const trace = this.traces.get(sessionId);
+    const step = trace && this.openStepOf(trace);
+    if (!step?.liveChars) return undefined;
+    const { id, firstToken, liveChars, liveFragments } = step;
+    return { id, firstToken, liveChars, liveFragments };
+  }
+
   children(sessionId: string): Trace[] {
+    for (const span of this.get(sessionId)?.spans ?? [])
+      if (span.childSessionId) this.get(span.childSessionId);
     return [...this.traces.values()].filter((t) => t.parentId === sessionId);
   }
 
   private trace(sessionId: string, at: number): Trace {
-    let trace = this.traces.get(sessionId);
+    let trace = this.get(sessionId);
     if (!trace) {
       trace = {
         version: 1,
@@ -329,14 +479,14 @@ export class TrajectoryStore {
   }
 
   private close(span: Span | undefined, at: number, status: SpanStatus, error?: string) {
-    if (!span || span.status === "ok" || span.status === "error") return;
+    if (!span || (span.status !== "running" && span.status !== "waiting")) return;
     span.end = at;
     span.status = status;
     if (error) span.error = preview(error, 240);
   }
 
   private markFirstToken(trace: Trace, at: number) {
-    const step = this.find(trace, this.openStep.get(trace.sessionId) ?? "");
+    const step = this.openStepOf(trace);
     if (step && step.firstToken === undefined) step.firstToken = at;
   }
 
@@ -354,6 +504,16 @@ export class TrajectoryStore {
   prompt(sessionId: string, text: string, at = Date.now()): Trace {
     const trace = this.trace(sessionId, at);
     const last = trace.turns[trace.turns.length - 1];
+    this.onRecord?.(sessionId, {
+      type: "prompt",
+      created: at,
+      data: { sessionID: sessionId, text: redact(text) },
+    });
+    const known =
+      last &&
+      last.end === undefined &&
+      trace.spans.some((s) => s.turn === last.n && s.kind === "user" && s.detail === preview(text));
+    if (known) return trace;
     const fresh =
       last &&
       last.end === undefined &&
@@ -373,7 +533,7 @@ export class TrajectoryStore {
       detail: preview(text),
     });
     this.captureInto(trace.sessionId, this.find(trace, userId), "input", text);
-    trace.updatedAt = at;
+    trace.updatedAt = Math.max(at, trace.updatedAt + 1);
     this.onChange?.(trace);
     return trace;
   }
@@ -382,13 +542,39 @@ export class TrajectoryStore {
     const d = event.data ?? {};
     const sessionId = str(d.sessionID);
     if (!sessionId) return undefined;
+    if (event.id) {
+      if (this.seen.has(event.id)) return undefined;
+      this.seen.add(event.id);
+      if (this.seen.size > SEEN) this.seen.delete(this.seen.values().next().value as string);
+    }
     const at = typeof event.created === "number" ? event.created : Date.now();
+    // Stream fragments arrive many times a second: counted, never written to disk.
+    if (/^session\.(text|reasoning|tool\.input)\.delta$/.test(event.type)) {
+      const trace = this.traces.get(sessionId);
+      const step = trace && this.openStepOf(trace);
+      if (!trace || !step || typeof d.delta !== "string") return undefined;
+      step.firstToken ??= at;
+      step.liveChars = (step.liveChars ?? 0) + d.delta.length;
+      step.liveFragments = (step.liveFragments ?? 0) + 1;
+      return trace;
+    }
     const trace = this.trace(sessionId, at);
-    const changed = this.reduce(trace, event.type, d, at);
+    const safe = this.withhold(event.type, d);
+    if (/^(session|permission)\./.test(event.type) && !NOISE.test(event.type))
+      this.onRecord?.(sessionId, { type: event.type, created: at, id: event.id, data: safe });
+    const changed = this.reduce(trace, event.type, safe, at);
     if (!changed) return undefined;
-    trace.updatedAt = at;
+    trace.updatedAt = Math.max(at, trace.updatedAt + 1);
     this.onChange?.(trace);
     return trace;
+  }
+
+  private withhold(type: string, d: Record<string, unknown>): Record<string, unknown> {
+    const call = `${String(d.sessionID)}/${String(d.id)}`;
+    if (type === "session.tool.called" && readsSecrets(d.input)) this.secretCalls.add(call);
+    if (!this.secretCalls.has(call) || !/^session\.tool\.(success|failed)$/.test(type))
+      return sanitize(d);
+    return sanitize({ ...d, content: [{ type: "text", text: WITHHELD }], metadata: undefined });
   }
 
   private reduce(trace: Trace, type: string, d: Record<string, unknown>, at: number): boolean {
@@ -402,9 +588,15 @@ export class TrajectoryStore {
         if (model?.id) trace.model = model.id;
         if (trace.parentId) {
           const parent = this.trace(trace.parentId, at);
-          const call = [...parent.spans]
-            .reverse()
-            .find((s) => s.kind === "tool" && s.category === "agents" && s.status === "running");
+          // Several calls may run at once: match on the description, else take them in order.
+          const free = parent.spans.filter(
+            (s) =>
+              s.kind === "tool" &&
+              s.category === "agents" &&
+              s.status === "running" &&
+              !parent.spans.some((x) => x.parentSpanId === s.id),
+          );
+          const call = free.find((s) => !!trace.title && s.detail === trace.title) ?? free[0];
           this.push(parent, {
             parentSpanId: call?.id,
             id: `sub:${sid}`,
@@ -416,6 +608,8 @@ export class TrajectoryStore {
             detail: trace.title,
             childSessionId: sid,
           });
+          const asked = call && this.agentPrompts.get(call.id);
+          if (asked) this.prompt(sid, asked, at);
         }
         return true;
       }
@@ -434,28 +628,28 @@ export class TrajectoryStore {
       case "session.execution.interrupted":
       case "session.execution.failed":
       case "session.idle": {
+        // An idle notice after the outcome must not overwrite it.
+        if (type === "session.idle" && trace.status !== "running") return false;
         const failed = type === "session.execution.failed";
-        trace.status = failed ? "error" : "idle";
+        const stopped = type === "session.execution.interrupted";
+        const outcome: SpanStatus = failed ? "error" : stopped ? "stopped" : "ok";
+        trace.status = failed ? "error" : stopped ? "stopped" : "idle";
+        this.openStep.delete(sid);
         trace.end = at;
         const turn = trace.turns[trace.turns.length - 1];
         if (turn && turn.end === undefined) turn.end = at;
         for (const span of trace.spans)
           if (span.status === "running" || span.status === "waiting")
-            this.close(
-              span,
-              at,
-              failed ? "error" : "ok",
-              failed ? "Exécution interrompue" : undefined,
-            );
+            this.close(span, at, outcome, failed ? "Exécution en échec" : undefined);
         if (trace.parentId) {
-          const parent = this.traces.get(trace.parentId);
+          const parent = this.get(trace.parentId);
           if (parent) {
             const span = this.find(parent, `sub:${sid}`);
             if (span) {
               span.tokens = { ...trace.totals.tokens };
               span.cost = trace.totals.cost;
             }
-            this.close(span, at, failed ? "error" : "ok");
+            this.close(span, at, outcome);
             this.onChange?.(parent);
           }
         }
@@ -464,8 +658,10 @@ export class TrajectoryStore {
       case "session.step.started": {
         const id = `step:${String(d.assistantMessageID)}:${at}`;
         this.openStep.set(sid, id);
-        const model = d.model as { id?: string } | undefined;
+        const model = d.model as { id?: string; providerID?: string } | undefined;
         if (model?.id) trace.model = model.id;
+        const info =
+          model?.id && model.providerID ? this.modelInfo?.(model.providerID, model.id) : undefined;
         if (str(d.agent)) trace.agent = str(d.agent);
         trace.status = "running";
         trace.totals.steps++;
@@ -476,7 +672,23 @@ export class TrajectoryStore {
           category: "chat",
           status: "running",
           start: typeof d.started === "number" ? d.started : at,
+          providerID: model?.providerID,
+          local: info?.local,
+          context: info?.context,
         });
+        return true;
+      }
+      // Newer OpenCode builds announce the first token themselves.
+      case "session.step.first-token": {
+        const span = this.openStepOf(trace);
+        if (!span || span.firstToken !== undefined) return false;
+        span.firstToken = at;
+        return true;
+      }
+      case "session.step.streamed": {
+        const span = this.openStepOf(trace);
+        if (!span) return false;
+        span.streamEnd = at;
         return true;
       }
       case "session.step.ended":
@@ -494,10 +706,35 @@ export class TrajectoryStore {
         const error = (d.error as { message?: string } | undefined)?.message;
         if (error) trace.totals.errors++;
         this.close(span, at, error ? "error" : "ok", error);
+        if (span) {
+          this.measure(trace, span, at, !!error);
+          const { providerID, name, local, context, start, firstToken, streamEnd, end } = span;
+          this.onRecord?.(sid, {
+            type: "observability.request",
+            created: at,
+            data: {
+              sessionID: sid,
+              assistantMessageID: d.assistantMessageID,
+              providerID,
+              model: name,
+              local,
+              context,
+              start,
+              firstToken,
+              streamEnd,
+              end,
+              speed: span.speed,
+              tokens: span.tokens,
+              cost: span.cost,
+            },
+          });
+        }
         this.openStep.delete(sid);
         return true;
       }
       case "session.usage.recorded": {
+        // Compaction usage is repeated on its own events, which do reach plugins.
+        if (d.source === "compaction") return false;
         const tokens = tokensOf(d.tokens);
         if (tokens) add(trace.totals.tokens, tokens);
         if (typeof d.cost === "number") trace.totals.cost += d.cost;
@@ -526,6 +763,12 @@ export class TrajectoryStore {
           stepId: this.openStep.get(sid),
         });
         this.captureInto(sid, this.find(trace, id), "input", d.input);
+        const asked = (d.input as { prompt?: unknown } | undefined)?.prompt;
+        if (categorize(name) === "agents" && typeof asked === "string") {
+          this.agentPrompts.set(id, asked);
+          if (this.agentPrompts.size > 100)
+            this.agentPrompts.delete(this.agentPrompts.keys().next().value as string);
+        }
         return true;
       }
       case "session.tool.success": {
@@ -542,8 +785,7 @@ export class TrajectoryStore {
         const message = (d.error as { message?: string } | undefined)?.message;
         this.close(span, at, "error", message);
         if (span && message && message.length > 240) {
-          const map = this.full.get(sid) ?? new Map<string, FullDetail>();
-          this.full.set(sid, map);
+          const map = this.details(sid);
           map.set(span.id, { ...map.get(span.id), error: detail(message, FULL) });
           span.truncated = true;
           this.onFull?.(sid, map);
@@ -605,25 +847,42 @@ export class TrajectoryStore {
           end: at,
         });
         return true;
-      case "session.shell.started":
+      case "session.shell.started": {
+        const shell = (d.shell ?? d) as { id?: unknown; command?: unknown };
         this.push(trace, {
-          id: `shell:${String(d.id ?? at)}`,
+          id: `shell:${String(shell.id ?? at)}`,
           kind: "shell",
           name: "Shell",
           category: "shell",
           status: "running",
           start: at,
-          detail: preview(d.command),
+          detail: preview(shell.command),
         });
         return true;
-      case "session.shell.ended":
-        this.close(this.find(trace, `shell:${String(d.id ?? "")}`), at, "ok");
+      }
+      case "session.shell.ended": {
+        const shell = (d.shell ?? d) as { id?: unknown; exit?: unknown; status?: unknown };
+        const cut = shell.status === "timeout" || shell.status === "killed";
+        const failed = cut || (typeof shell.exit === "number" && shell.exit !== 0);
+        this.close(
+          this.find(trace, `shell:${String(shell.id ?? "")}`),
+          at,
+          failed ? "error" : "ok",
+          cut
+            ? shell.status === "timeout"
+              ? "Délai dépassé"
+              : "Processus tué"
+            : failed
+              ? `Code de sortie ${shell.exit}`
+              : undefined,
+        );
         return true;
+      }
       case "permission.asked":
         this.push(trace, {
           id: `perm:${String(d.id ?? d.requestID ?? at)}`,
           kind: "permission",
-          name: `Permission ${str(d.permission) ?? ""}`,
+          name: `Permission ${str(d.action) ?? str(d.permission) ?? ""}`,
           category: "reserve",
           status: "waiting",
           start: at,
@@ -648,13 +907,19 @@ export class TrajectoryStore {
         return true;
       case "session.compaction.ended":
       case "session.compaction.failed": {
+        const tokens = tokensOf(d.tokens);
+        if (tokens) add(trace.totals.tokens, tokens);
+        if (typeof d.cost === "number") trace.totals.cost += d.cost;
         const span = [...trace.spans]
           .reverse()
           .find((s) => s.kind === "compaction" && s.status === "running");
         this.close(span, at, type.endsWith("failed") ? "error" : "ok");
         return true;
       }
-      case "session.retry.scheduled":
+      case "session.retry.scheduled": {
+        const step =
+          this.openStepOf(trace) ?? [...trace.spans].reverse().find((s) => s.kind === "step");
+        if (step) this.stats(trace, step).retries++;
         this.push(trace, {
           id: `retry:${at}`,
           kind: "retry",
@@ -666,6 +931,7 @@ export class TrajectoryStore {
           detail: preview((d.error as { message?: string } | undefined)?.message ?? ""),
         });
         return true;
+      }
       default:
         return false;
     }

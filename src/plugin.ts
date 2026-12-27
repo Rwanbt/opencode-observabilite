@@ -1,37 +1,104 @@
 /**
  * OpenCode V2 server plugin: listens to the session bus, keeps a trajectory per session and
  * serves it to the Rune panel over RPC. It never calls a model and adds nothing to the context.
+ *
+ * OpenCode sets the plugin up once per project location, while every instance receives the
+ * events of every session: the instances of a process share one store.
  */
+import { statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Plugin } from "@opencode/plugin";
+import { exporter } from "./export.js";
+import { appendJournal, readJournal } from "./journal.js";
+import { mergeStats } from "./metrics.js";
 import {
   debouncedDetailWriter,
   debouncedWriter,
+  migrateLegacy,
   readDetails,
-  readTraces,
+  readTrace,
+  removeSession,
+  sanitizeFolder,
   traceDirectory,
 } from "./persist.js";
-import { type StatsOutput, TrajectoireRpc } from "./rpc.js";
-import { type BusEvent, promptText, TrajectoryStore, view } from "./trajectory.js";
+import { addSecret, learnSecrets } from "./redact.js";
+import { ObservabiliteRpc, type StatsOutput } from "./rpc.js";
+import { isLocalUrl, probeMachine } from "./runtime.js";
+import { type BusEvent, type ModelInfo, promptText, TrajectoryStore, view } from "./trajectory.js";
 
 export function toJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-export const TrajectoirePlugin = Plugin.define({
-  id: "opencode-trajectoire.server",
+function createShared(dir: string) {
+  migrateLegacy();
+  learnSecrets();
+  sanitizeFolder(dir);
+  const writer = debouncedWriter(dir);
+  const details = debouncedDetailWriter(dir);
+  const store = new TrajectoryStore(
+    (trace) => writer.schedule(trace),
+    (id, map) => details.schedule(id, map),
+  );
+  store.readFull = (id) => readDetails(dir, id);
+  store.readTrace = (id) => readTrace(dir, id);
+  store.onRecord = (id, record) => {
+    try {
+      appendJournal(dir, id, record);
+    } catch (error) {
+      console.warn("[opencode-observabilite] journal write failed", error);
+    }
+  };
+  const exports = exporter();
+  const models = new Map<string, ModelInfo>();
+  const localProviders = new Map<string, string>();
+  store.modelInfo = (providerID, modelID) => models.get(`${providerID}/${modelID}`);
+  return { dir, store, writer, details, models, localProviders, exports, users: 0 };
+}
+
+type Shared = ReturnType<typeof createShared>;
+// Keyed by build, so a reload after an update never reuses the previous code's store.
+const BUILD = statSync(fileURLToPath(new URL(import.meta.url))).mtimeMs;
+const KEY = Symbol.for(`opencode-observabilite@${BUILD}`);
+const host = globalThis as { [KEY]?: Map<string, Shared> };
+host[KEY] ??= new Map();
+const registry = host[KEY];
+
+export const ObservabilitePlugin = Plugin.define({
+  id: "opencode-observabilite.server",
   async setup(ctx) {
     const dir = traceDirectory();
-    const writer = debouncedWriter(dir);
-    const details = debouncedDetailWriter(dir);
-    const store = new TrajectoryStore(
-      (trace) => writer.schedule(trace),
-      (id, map) => details.schedule(id, map),
-    );
-    for (const trace of readTraces(dir)) {
-      store.load(trace);
-      const kept = readDetails(dir, trace.sessionId);
-      if (kept) store.loadFull(trace.sessionId, kept);
-    }
+    const shared = registry.get(dir) ?? createShared(dir);
+    registry.set(dir, shared);
+    shared.users++;
+    const { store, writer, details } = shared;
+
+    /** Which providers are local, and each model's context window. */
+    let refreshing: Promise<void> | undefined;
+    const refreshModels = () => {
+      refreshing ??= (async () => {
+        const list = await ctx.model?.list();
+        for (const model of list?.data ?? []) {
+          addSecret((model.settings as { apiKey?: unknown } | undefined)?.apiKey);
+          // Only credential headers: others carry names such as the client's.
+          for (const [name, value] of Object.entries(model.headers ?? {}))
+            if (/authorization|api-?key|token|secret/i.test(name)) addSecret(value);
+          const url = (model.settings as { baseURL?: unknown } | undefined)?.baseURL;
+          const local = isLocalUrl(url);
+          if (local) shared.localProviders.set(model.providerID, url as string);
+          shared.models.set(`${model.providerID}/${model.id}`, {
+            local,
+            context: model.limit?.context || undefined,
+          });
+        }
+      })()
+        .catch((error) => console.warn("[opencode-observabilite] model list failed", error))
+        .finally(() => {
+          refreshing = undefined;
+        });
+      return refreshing;
+    };
+    void refreshModels();
 
     await ctx.tool.hook("execute.before", (event) => {
       store.setToolName(String(event.id), event.tool, String(event.sessionID));
@@ -42,6 +109,21 @@ export const TrajectoirePlugin = Plugin.define({
       if (text) store.prompt(String(event.sessionID), text);
     });
 
+    // What the model is given: system prompt, tools and generation options. Read, never changed.
+    await ctx.session.hook("context", (event) => {
+      try {
+        store.context(String(event.sessionID), {
+          agent: event.agent,
+          model: event.model,
+          system: event.system,
+          tools: event.tools,
+          options: event.options,
+        });
+      } catch (error) {
+        console.warn("[opencode-observabilite] context capture failed", error);
+      }
+    });
+
     const stats: StatsOutput = {
       loadedAt: Date.now(),
       events: 0,
@@ -50,7 +132,14 @@ export const TrajectoirePlugin = Plugin.define({
       subscription: "open",
     };
 
-    await ctx.rpc.register(TrajectoireRpc, {
+    const sessionModels = (sessionID: string) =>
+      mergeStats(
+        [store.get(sessionID), ...store.children(sessionID)].flatMap((t) =>
+          Object.values(t?.models ?? {}),
+        ),
+      );
+
+    await ctx.rpc.register(ObservabiliteRpc, {
       stats: async () => toJson({ ...stats, sessions: store.traces.size }),
       // OpenCode encodes RPC output as strict JSON, which rejects undefined fields.
       trace: async (input) => {
@@ -61,8 +150,37 @@ export const TrajectoirePlugin = Plugin.define({
           ...store.children(input.sessionID).map((c) => c.updatedAt),
         );
         if (current && input.since !== undefined && input.since >= updated)
-          return { trace: null, now, version: updated, unchanged: true };
+          return toJson({
+            trace: null,
+            now,
+            version: updated,
+            unchanged: true,
+            live: store.live(input.sessionID),
+          });
         return toJson({ trace: view(store, input.sessionID), now, version: updated });
+      },
+      models: async (input) => toJson({ models: sessionModels(input.sessionID) }),
+      export: async (input) => {
+        if (input.step === "start") return { path: shared.exports.start(input.info) };
+        const path = String(input.path);
+        if (input.step === "messages") shared.exports.messages(path, input.messages ?? []);
+        else {
+          await refreshModels();
+          const ids = [input.sessionID, ...store.children(input.sessionID).map((c) => c.sessionId)];
+          shared.exports.end(
+            path,
+            ids.map((id) => ({ trace: store.get(id) ?? null, journal: readJournal(dir, id) })),
+            {
+              models: sessionModels(input.sessionID),
+              machine: await probeMachine(shared.localProviders),
+            },
+          );
+        }
+        return { path };
+      },
+      machine: async () => {
+        await refreshModels();
+        return toJson(await probeMachine(shared.localProviders));
       },
       detail: async (input) => toJson({ detail: store.fullDetail(input.sessionID, input.spanId) }),
     });
@@ -74,7 +192,16 @@ export const TrajectoirePlugin = Plugin.define({
         stats.lastEvent = { type: String(event.type), at: Date.now() };
         // One malformed event or stored trace must never end the subscription.
         try {
-          if (store.apply(event as unknown as BusEvent)) stats.recorded++;
+          if (String(event.type) === "session.deleted") {
+            const id = String((event as { data?: { sessionID?: unknown } }).data?.sessionID);
+            store.remove(id);
+            writer.cancel(id);
+            details.cancel(id);
+            removeSession(dir, id);
+          } else {
+            if (String(event.type) === "model.updated") void refreshModels();
+            if (store.apply(event as unknown as BusEvent)) stats.recorded++;
+          }
         } catch (error) {
           stats.failures = (stats.failures ?? 0) + 1;
           stats.error = String((error as Error)?.message ?? error);
@@ -85,15 +212,16 @@ export const TrajectoirePlugin = Plugin.define({
       stats.subscription = "failed";
       stats.error = String(error?.message ?? error);
       if (!events.signal.aborted)
-        console.warn("[opencode-trajectoire] event subscription stopped", error);
+        console.warn("[opencode-observabilite] event subscription stopped", error);
     });
 
     return () => {
       events.abort();
       writer.flush();
       details.flush();
+      if (--shared.users === 0) registry.delete(dir);
     };
   },
 });
 
-export default TrajectoirePlugin;
+export default ObservabilitePlugin;

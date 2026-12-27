@@ -59,11 +59,11 @@ function fakeContext(events: unknown[]) {
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "trajectoire-"));
-  process.env.OPENCODE_TRAJECTOIRE_DIR = dir;
+  dir = mkdtempSync(join(tmpdir(), "observabilite-"));
+  process.env.OPENCODE_OBSERVABILITE_DIR = dir;
 });
 afterEach(() => {
-  delete process.env.OPENCODE_TRAJECTOIRE_DIR;
+  delete process.env.OPENCODE_OBSERVABILITE_DIR;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -95,7 +95,7 @@ describe("server plugin", () => {
     expect(edit).toMatchObject({ turn: 2, output: "Edit applied." });
     expect(edit?.input).toContain('"newString": "x: number"');
     expect(trace?.spans.find((s) => s.kind === "subagent")?.parentSpanId).toBe("c3");
-    expect(trace?.children[0].spans.map((s) => s.name)).toEqual(["haiku", "grep"]);
+    expect(trace?.children[0].spans.map((s) => s.name)).toEqual(["qwen", "grep"]);
     expect(trace?.children.map((c) => [c.agent, c.status, c.totals.tools])).toEqual([
       ["explore", "idle", 1],
     ]);
@@ -147,7 +147,11 @@ describe("server plugin", () => {
     const dispose = await plugin.setup(first.ctx as never);
     await first.done;
     if (typeof dispose === "function") dispose();
-    expect(readdirSync(dir).sort()).toEqual(["ses_child.json", "ses_parent.json"]);
+    expect(
+      readdirSync(dir)
+        .filter((n) => n.endsWith(".json"))
+        .sort(),
+    ).toEqual(["ses_child.json", "ses_parent.json"]);
 
     const second = fakeContext([]);
     await plugin.setup(second.ctx as never);

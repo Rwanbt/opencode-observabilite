@@ -6,15 +6,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { describe, it } from "vitest";
-import { TrajectoryStore, view } from "../../src/trajectory.js";
-import { replay, scenario, T0 } from "../fixtures/scenario.js";
+import { TrajectoryStore } from "../../src/trajectory.js";
+import { modelInfo, replay, scenario } from "../fixtures/scenario.js";
 import { findAll, mount, toHtml } from "../rune/harness.js";
+import { overviewRpc } from "../rune/overview.js";
 import { headlessShell } from "./chromium.js";
 
 const executablePath = headlessShell();
 const docs = join(import.meta.dirname, "..", "..", "docs");
 const shots = [
   { name: "panel-dark", theme: "dark", width: 440, press: [] },
+  { name: "panel-models", theme: "dark", width: 440, press: ["page-models"] },
   { name: "panel-light", theme: "light", width: 440, press: [] },
   { name: "panel-inspector", theme: "dark", width: 440, press: ["rec-c2"] },
   { name: "panel-zoom", theme: "dark", width: 440, press: ["zoom-in"] },
@@ -33,19 +35,12 @@ describe.skipIf(!executablePath || !process.env.DOCS)("README screenshots", () =
     mkdirSync(docs, { recursive: true });
     for (const shot of shots) {
       const store = new TrajectoryStore();
+      store.modelInfo = modelInfo;
       replay(store, scenario({}));
       const m = mount({
         theme: shot.theme,
         now: 5_000_000,
-        rpc: async (_m, input) => ({
-          ok: true,
-          json: {
-            output: {
-              trace: view(store, (input as { sessionID: string }).sessionID),
-              now: T0 + 30_000,
-            },
-          },
-        }),
+        rpc: overviewRpc(store),
       });
       m.panel({ width: shot.width });
       await m.flush();
@@ -54,6 +49,8 @@ describe.skipIf(!executablePath || !process.env.DOCS)("README screenshots", () =
           findAll(m.panel({ width: shot.width }), (n) => n.props.key === key)[0] ??
           findAll(m.dialog(), (n) => n.props.key === key)[0];
         (node.props.onPress as () => void)();
+        m.panel({ width: shot.width });
+        await m.flush();
       }
       const root = "dialog" in shot ? m.dialog() : m.panel({ width: shot.width });
       const page = await browser.newPage({
