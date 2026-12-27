@@ -493,6 +493,7 @@ module.exports = plugin.defineWindow((ctx) => {
     money,
     pal,
     color: (category) => palette.cat(pal, category).dotHex,
+    tint: (category) => palette.cat(pal, category).fillHex,
     refresh: () => {
       insights.next = 0;
       fire();
@@ -1743,18 +1744,24 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
+  /** A category icon on a tint of its own colour, so kinds are told apart at a glance. */
+  const chip = (icon, color, fill, opacity = 1) =>
+    ui.box({ w: 22, h: 22, radius: 6, fill, center: true, shrink: false, opacity }, [
+      ui.icon(icon, { size: 14, color }),
+    ]);
+
   function ledgerRow(r, trace, pal, now, first, last, turnDur, width = 400) {
     const { span, depth } = r;
     const sel = view.selected;
     const isSel = sel === span.id;
-    const dimmed = sel !== undefined && !isSel;
-    const alpha = dimmed ? DIM_SEL : 1;
+    const alpha = sel !== undefined && !isSel ? DIM_SEL : 1;
     const isAgent = span.kind === "subagent";
     const child =
       isAgent && (trace.children || []).find((c) => c.sessionId === span.childSessionId);
     const open = isAgent && view.openAgents.has(span.id);
     const st = palette.cat(pal, span.category);
     const error = span.status === "error";
+    const stopped = span.status === "stopped";
     const name = title(span);
     const own = span.kind === "tool" || span.kind === "skill" || isAgent ? span.detail : undefined;
     const hint = span.inner ? innerSummary(span) + (own || "") : own;
@@ -1766,7 +1773,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : isInstant(span)
             ? ""
             : ms(dur(span, now));
-    const share = isInstant(span) ? "" : pct(dur(span, now) / Math.max(1, turnDur));
+    const part = isInstant(span) ? 0 : Math.min(1, dur(span, now) / Math.max(1, turnDur));
     const corners =
       first && last
         ? [CORNER, CORNER, CORNER, CORNER]
@@ -1776,13 +1783,19 @@ module.exports = plugin.defineWindow((ctx) => {
             ? [0, 0, CORNER, CORNER]
             : undefined;
     const label = `${KIND[span.kind]} ${name}${hint ? `, ${hint}` : ""}, ${STATUS[span.status]}${time ? `, ${time}` : ""}`;
+    const action = isAgent
+      ? open
+        ? "Replier les actions du sous-agent"
+        : "Déplier les actions du sous-agent"
+      : `${KIND[span.kind]} · ${STATUS[span.status]} — clic : inspecter · Entrée : détail complet`;
+    const timed = width >= 300 ? 64 : 52;
     return ui.frame(
       {
         key: `rec-${span.id}`,
         role: "button",
         focusable: true,
         w: "full",
-        h: 28,
+        h: hint ? 42 : 34,
         corners,
         fill: isSel ? "surface-1" : view.hover === span.id ? "surface-hover" : undefined,
         hover: "surface-hover",
@@ -1792,11 +1805,7 @@ module.exports = plugin.defineWindow((ctx) => {
         hoverTransition: 0.18,
         selected: isSel,
         label,
-        help: isAgent
-          ? open
-            ? "Replier les actions du sous-agent"
-            : "Déplier les actions du sous-agent"
-          : `${KIND[span.kind]} · ${STATUS[span.status]} — clic : inspecter · Entrée : détail complet`,
+        help: part ? `${action}\n${pct(part)} de la durée du tour` : action,
         keys: ["Enter"],
         onKey: () => openDetail(span.id),
         onPress: () => {
@@ -1813,66 +1822,85 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.row(
           {
             pin: { left: 0, right: 0, top: 0, bottom: 0 },
-            pl: 12 + depth * 16,
-            pr: 12,
+            pl: 10 + depth * 16,
+            pr: 10,
             gap: 8,
             align: "center",
           },
           compact([
             isAgent
               ? ui.icon(open ? "chevron-down" : "chevron-right", {
-                  size: 13,
+                  size: 12,
                   color: "icon-weak",
                   opacity: alpha,
                 })
               : null,
-            ui.icon(iconOf(span), {
-              size: 13,
-              color: error ? "status-danger" : isSel ? "text-chrome" : st.iconHex,
-              opacity: alpha,
-            }),
-            ui.text(name, {
-              ...(isSel ? LINE_MED : LINE),
-              color: "text-chrome",
-              opacity: alpha,
-              truncate: true,
-              // A short tool name stays whole next to a long hint; a long one gives way.
-              shrink: !hint || name.length > 14,
-              minW: hint ? Math.min(90, name.length * 7) : 0,
-              grow: hint ? 0 : 1,
-            }),
-            hint
-              ? ui.text(hint, {
-                  size: 11,
-                  lineHeight: 16,
-                  tracking: -0.02,
-                  color: "text-faint",
-                  opacity: 0.72 * alpha,
+            chip(
+              iconOf(span),
+              error ? "status-danger" : st.iconHex,
+              error ? "surface-2" : st.fillHex,
+              alpha,
+            ),
+            ui.col(
+              { grow: 1, shrink: true, minW: 0, gap: 1 },
+              compact([
+                ui.text(name, {
+                  ...LINE_MED,
+                  color: error ? "status-danger" : "text-chrome",
+                  opacity: alpha,
                   truncate: true,
-                  shrink: true,
-                  minW: 0,
-                  grow: 1,
-                })
-              : null,
-            rText(time, 52, {
-              ...LINE_MED,
-              tabular: true,
-              color: error ? "status-danger" : "text-chrome",
-              opacity: alpha,
-              noWrap: true,
-            }),
-            width >= 300 &&
-              rText(error ? "erreur" : span.status === "stopped" ? "arrêt" : share, 36, {
-                ...MICRO,
+                  w: "full",
+                }),
+                hint
+                  ? ui.text(hint, {
+                      ...MICRO,
+                      color: "text-muted",
+                      opacity: alpha,
+                      truncate: true,
+                      w: "full",
+                    })
+                  : null,
+              ]),
+            ),
+            // The duration, over a bar giving its share of the turn.
+            ui.col({ w: timed, gap: 3, shrink: false, align: "end" }, [
+              ui.text(error && !time ? "erreur" : stopped ? "arrêt" : time, {
+                ...SUB,
                 tabular: true,
-                color: error
-                  ? "status-danger"
-                  : span.status === "stopped"
-                    ? "status-warning"
-                    : "text-faint",
+                color: error ? "status-danger" : stopped ? "status-warning" : "text-chrome",
                 opacity: alpha,
                 noWrap: true,
               }),
+              // A failure or an interruption is said in words, not only in colour.
+              (error || stopped) && time
+                ? ui.text(error ? "erreur" : "arrêt", {
+                    ...MICRO,
+                    color: error ? "status-danger" : "status-warning",
+                    opacity: alpha,
+                    noWrap: true,
+                  })
+                : ui.row(
+                    {
+                      w: 40,
+                      h: 3,
+                      radius: 1.5,
+                      fill: part ? "surface-3" : undefined,
+                      justify: "end",
+                    },
+                    part
+                      ? [
+                          ui.box({
+                            w: Math.max(2, Math.round(40 * part)),
+                            h: 3,
+                            radius: 1.5,
+                            fill: error ? "status-danger" : st.dotHex,
+                            opacity: alpha,
+                            shrink: false,
+                          }),
+                        ]
+                      : [],
+                  ),
+            ]),
           ]),
         ),
       ]),
@@ -1911,15 +1939,16 @@ module.exports = plugin.defineWindow((ctx) => {
       t && `${count(t.input + t.cacheRead + t.cacheWrite)} lus`,
       t && `${count(t.output + t.reasoning)} générés`,
     ]).join(" · ");
+    const accent = palette.cat(pal, "agents");
     const line = ui.col(
       {
         key: `request-${step.id}`,
         role: "button",
         focusable: true,
         w: "full",
-        px: 12,
-        py: 4,
-        gap: 1,
+        px: 10,
+        py: 6,
+        gap: 3,
         fill: "surface-1",
         cursor: "pointer",
         hover: "surface-hover",
@@ -1933,17 +1962,18 @@ module.exports = plugin.defineWindow((ctx) => {
         },
       },
       [
-        ui.row({ w: "full", gap: 6, align: "center" }, [
-          ui.icon(open ? "chevron-down" : "chevron-right", { size: 11, color: "icon-weak" }),
-          ui.text(`Requête #${index}`, {
-            ...MICRO,
+        ui.row({ w: "full", gap: 7, align: "center", wrap: width < 300 }, [
+          ui.box({ w: 3, h: 12, radius: 1.5, fill: accent.dotHex, shrink: false }),
+          ui.text(`Requête ${index}`, {
+            ...SUB,
             weight: "medium",
             color: "text-chrome",
             noWrap: true,
           }),
+          ui.icon(open ? "chevron-down" : "chevron-right", { size: 11, color: "icon-weak" }),
           ui.spacer(),
           ui.text(top, {
-            ...MICRO,
+            ...SUB,
             tabular: true,
             color: step.status === "error" ? "status-danger" : "text-chrome",
             noWrap: true,
@@ -2017,7 +2047,7 @@ module.exports = plugin.defineWindow((ctx) => {
           role: "button",
           focusable: true,
           w: "full",
-          h: 20,
+          h: 26,
           gap: 6,
           align: "center",
           radius: 3,
@@ -2034,8 +2064,9 @@ module.exports = plugin.defineWindow((ctx) => {
         },
         compact([
           ui.icon(folded ? "chevron-right" : "chevron-down", { size: 12, color: "icon-weak" }),
-          ui.text(`Tour ${turn.n}`, { ...SUB, color: "text-muted", noWrap: true }),
-          turn.prompt &&
+          ui.text(`Tour ${turn.n}`, { ...LINE_MED, color: "text-chrome", noWrap: true }),
+          folded &&
+            turn.prompt &&
             ui.text(turn.prompt, {
               ...SUB,
               color: "text-faint",
@@ -2044,7 +2075,7 @@ module.exports = plugin.defineWindow((ctx) => {
               minW: 0,
               grow: 1,
             }),
-          !turn.prompt && ui.spacer(),
+          !(folded && turn.prompt) && ui.spacer(),
           errors > 0 &&
             ui.text(plural(errors, "erreur"), { ...MICRO, color: "status-danger", noWrap: true }),
           ui.text(`${plural(all.length, "action")} · ${ms(turnDur)}`, {

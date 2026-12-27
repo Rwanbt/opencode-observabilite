@@ -84,24 +84,82 @@ function toggle(view, fire, id) {
   };
 }
 
-/** A titled sub-menu: its summary tells whether it is worth opening. */
-function section(env, id, title, summary, body) {
+/** A category icon on a tint of its own colour. */
+const chip = (env, icon, category) =>
+  ui.box({ w: 26, h: 26, radius: 7, fill: env.tint(category), center: true, shrink: false }, [
+    ui.icon(icon, { size: 15, color: env.color(category) }),
+  ]);
+
+/** A titled sub-menu in its own card: its summary tells whether it is worth opening. */
+function section(env, { id, title, summary, icon, category, preview }, body) {
   const open = env.view.open.has(id);
-  return ui.col({ key: `sec-${id}`, w: "full", gap: 4 }, [
+  return ui.col({ key: `sec-${id}`, ...CARD, px: 0, py: 0, gap: 0 }, [
     press(
       `open-${id}`,
       `${title} : ${summary}. ${open ? "Replier" : "Déplier"}`,
       toggle(env.view, env.fire, id),
       [
-        ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
-        ui.text(title, { ...LINE_MED, color: "text-chrome", noWrap: true }),
-        ui.row({ grow: 1, shrink: true, minW: 0, justify: "end" }, [
-          cell(summary, { tabular: true }),
+        chip(env, icon, category),
+        ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
+          ui.text(title, { ...LINE_MED, color: "text-chrome", truncate: true, w: "full" }),
+          cell(summary, { tabular: true, color: "text-muted", w: "full" }),
         ]),
+        ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "icon-weak" }),
       ],
-      { h: 28, px: 4 },
+      { px: 10, py: 8, gap: 9, radius: 6 },
     ),
-    ...(open ? [ui.col({ ...CARD }, body().filter(Boolean))] : []),
+    ...(preview && !open ? [ui.box({ w: "full", px: 10, pb: 9 }, [preview])] : []),
+    ...(open ? [ui.col({ w: "full", px: 10, pt: 2, pb: 10, gap: 8 }, body().filter(Boolean))] : []),
+  ]);
+}
+
+/** The figures that answer "how did it go?" before any sub-menu is opened. */
+function tiles(env, analysis) {
+  const { context, tools, requests } = analysis;
+  const calls = tools.reduce((sum, t) => sum + t.calls, 0);
+  const failures = tools.reduce((sum, t) => sum + t.failures, 0);
+  const last = requests.at(-1);
+  const filled = context?.limit ? context.prompt / context.limit : undefined;
+  const half = Math.floor((env.width - 6) / 2);
+  const tile = (id, title, value, note, color) =>
+    ui.col({ key: `tile-${id}`, ...CARD, w: half, gap: 1, shrink: false }, [
+      cell(title, { color: "text-muted", w: half - 22 }),
+      ui.text(value, {
+        size: 20,
+        weight: "medium",
+        lineHeight: 24,
+        tabular: true,
+        color: color || "text-chrome",
+        truncate: true,
+        w: half - 22,
+      }),
+      cell(note, { w: half - 22 }),
+    ]);
+  return ui.col({ key: "tiles", w: "full", gap: 6 }, [
+    ui.row({ w: "full", gap: 6 }, [
+      tile(
+        "context",
+        "Contexte",
+        filled === undefined
+          ? context
+            ? env.count(context.prompt)
+            : "—"
+          : `${Math.round(filled * 100)} %`,
+        context ? `${env.count(context.prompt)} tokens` : "pas mesuré",
+        filled > 0.85 ? "status-danger" : undefined,
+      ),
+      tile("cache", "Cache", last ? `${Math.round(last.cached * 100)} %` : "—", "dernière requête"),
+    ]),
+    ui.row({ w: "full", gap: 6 }, [
+      tile("calls", "Appels d’outils", env.count(calls), "sous-agents compris"),
+      tile(
+        "failures",
+        "Échecs",
+        env.count(failures),
+        failures ? "voir Outils" : "aucun",
+        failures ? "status-danger" : "status-success",
+      ),
+    ]),
   ]);
 }
 
@@ -112,20 +170,18 @@ function alertsCard(env, alerts) {
       ui.icon("check", { size: 14, color: "status-success" }),
       cell("Rien à signaler dans cette session.", { ...SUB, color: "text-muted", grow: 1 }),
     ]);
-  return ui.col({ key: "alerts", ...CARD, gap: 8 }, [
+  return ui.col({ key: "alerts", w: "full", gap: 6 }, [
     ui.text("À surveiller", { ...LINE_MED, color: "text-chrome" }),
-    ...alerts.map((a, i) =>
-      ui.row({ key: `alert-${i}`, w: inner, gap: 8, align: "start" }, [
-        ui.icon("warning", {
-          size: 13,
-          color: a.level === "bad" ? "status-danger" : "status-warning",
-        }),
-        ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
-          ui.text(a.title, { ...SUB, color: "text-chrome", wrap: true }),
+    ...alerts.map((a, i) => {
+      const color = a.level === "bad" ? "status-danger" : "status-warning";
+      return ui.row({ key: `alert-${i}`, ...CARD, border: color, gap: 9, align: "start" }, [
+        ui.icon("warning", { size: 14, color }),
+        ui.col({ w: inner - 23, gap: 1 }, [
+          ui.text(a.title, { ...SUB, weight: "medium", color: "text-chrome", wrap: true }),
           ui.text(a.detail, { ...MICRO, color: "text-muted", wrap: true }),
         ]),
-      ]),
-    ),
+      ]);
+    }),
   ]);
 }
 
@@ -142,9 +198,24 @@ function contextSection(env, context) {
   const share = context.limit
     ? `${Math.round((context.prompt / context.limit) * 100)} % de la fenêtre`
     : "dernière requête";
-  return section(env, "context", "Contexte", `${env.count(context.prompt)} · ${share}`, () => {
-    const inner = env.width - 22;
-    const color = (id) => env.pal && env.color(PARTS[id]);
+  const inner = env.width - 22;
+  const color = (id) => env.color(PARTS[id]);
+  const bar = (key) =>
+    ui.row(
+      { key, w: inner, h: 8, gap: 1, radius: 3, fill: "surface-3" },
+      context.parts
+        .filter((p) => p.tokens > 0)
+        .map((p) => ui.box({ grow: p.tokens, h: 8, fill: color(p.id) })),
+    );
+  const head = {
+    id: "context",
+    title: "Contexte",
+    summary: `${env.count(context.prompt)} tokens · ${share}`,
+    icon: "bullet-list",
+    category: "cm_catalog",
+    preview: bar("context-preview"),
+  };
+  return section(env, head, () => {
     const detail = env.view.open.has("context-detail");
     const list = (title, parts) => [
       text(title, { color: "text-muted" }),
@@ -152,12 +223,7 @@ function contextSection(env, context) {
       parts.length > LISTED && text(`et ${parts.length - LISTED} de plus, plus petits`),
     ];
     return [
-      ui.row(
-        { key: "context-bar", w: inner, h: 6, gap: 1, radius: 2, fill: "surface-3" },
-        context.parts
-          .filter((p) => p.tokens > 0)
-          .map((p) => ui.box({ grow: p.tokens, h: 6, fill: color(p.id) })),
-      ),
+      bar("context-bar"),
       ...context.parts.map((p) => partRow(env, p, context.prompt, color(p.id))),
       paragraph("Total mesuré ; la répartition est estimée (4 caractères par token).", inner),
       press(
@@ -184,7 +250,8 @@ function toolsSection(env, tools) {
   const calls = tools.reduce((sum, t) => sum + t.calls, 0);
   const failures = tools.reduce((sum, t) => sum + t.failures, 0);
   const summary = `${plural(calls, "appel")}${failures ? ` · ${plural(failures, "échec")}` : ""}`;
-  return section(env, "tools", "Outils", summary, () => {
+  const head = { id: "tools", title: "Outils", summary, icon: "console", category: "shell" };
+  return section(env, head, () => {
     const inner = env.width - 22;
     if (!tools.length) return [text("Aucun appel d’outil pour l’instant.")];
     return tools.map((t) =>
@@ -290,7 +357,14 @@ function compareSection(env, compare) {
     env.view.other = id;
     env.refresh();
   };
-  return section(env, "compare", "Comparer", other ? name(other) : "avec une autre session", () => {
+  const head = {
+    id: "compare",
+    title: "Comparer",
+    summary: other ? name(other) : "avec une autre session",
+    icon: "branch-out",
+    category: "agents",
+  };
+  return section(env, head, () => {
     const inner = env.width - 22;
     if (!compare) return [text("Lecture des sessions…")];
     if (other) {
@@ -349,6 +423,7 @@ function analysisPage(env, data) {
   if (!analysis.recorded)
     return [status("Rien d’enregistré pour l’instant : l’analyse commence à la prochaine action.")];
   return [
+    tiles(env, analysis),
     alertsCard(env, analysis.alerts),
     analysis.context && contextSection(env, analysis.context),
     toolsSection(env, analysis.tools),

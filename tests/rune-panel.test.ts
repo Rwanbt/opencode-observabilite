@@ -75,17 +75,18 @@ describe("Rune trajectory panel", () => {
     expect(texts(byKey(p, "turn-1"))).toEqual([
       "chevron-down",
       "Tour 1",
-      "Le build casse, trouve pourquoi et corrige.",
       "1 erreur",
       "9 actions · 11 s",
     ]);
-    expect(texts(byKey(p, "turn-2"))).toEqual([
-      "chevron-down",
-      "Tour 2",
-      "Merci, corrige les deux erreurs.",
-      "2 actions · 1.1 s",
-    ]);
+    expect(texts(byKey(p, "turn-2"))).toEqual(["chevron-down", "Tour 2", "2 actions · 1.1 s"]);
+
     expect(byKey(p, "turn-1").props.label).toBe("Tour 1, 9 actions, 1 erreur, déplié");
+  });
+
+  it("keeps the prompt visible when its turn is folded", async () => {
+    const m = await mounted();
+    press(byKey(m.panel(), "turn-2"));
+    expect(texts(byKey(m.panel(), "turn-2"))).toContain("Merci, corrige les deux erreurs.");
   });
 
   it("lists records in order, nesting the subagent under its call, with request separators", async () => {
@@ -104,12 +105,12 @@ describe("Rune trajectory panel", () => {
       "c5",
     ]);
     const t = texts(p);
-    expect(t).toEqual(expect.arrayContaining(["Requête #1", "Requête #2", "Requête #3"]));
-    expect(t.indexOf("Requête #1")).toBeLessThan(t.indexOf("Requête #2"));
+    expect(t).toEqual(expect.arrayContaining(["Requête 1", "Requête 2", "Requête 3"]));
+    expect(t.indexOf("Requête 1")).toBeLessThan(t.indexOf("Requête 2"));
     const bash = byKey(p, "rec-c2");
     expect(texts(bash)).toEqual(["console", "bash", "pnpm build", "4.0 s", "erreur"]);
     expect(bash.props.label).toBe("Outil bash, pnpm build, Erreur, 4.0 s");
-    expect(byKey(p, "rec-sub:ses_child").children.at(-1)?.props.pl).toBe(28);
+    expect(byKey(p, "rec-sub:ses_child").children.at(-1)?.props.pl).toBe(26);
   });
 
   it("expands a subagent to show its own records", async () => {
@@ -120,7 +121,7 @@ describe("Rune trajectory panel", () => {
       "sub:ses_child",
       "k1c1",
     ]);
-    expect(byKey(m.panel(), "rec-k1c1").children.at(-1)?.props.pl).toBe(44);
+    expect(byKey(m.panel(), "rec-k1c1").children.at(-1)?.props.pl).toBe(42);
   });
 
   it("opens an inspector under the selected record with input, output and navigation", async () => {

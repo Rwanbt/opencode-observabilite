@@ -121,10 +121,30 @@ function ensureContrast(fg, bg, target, minRatio) {
   return best;
 }
 
-function makeCat(id, label, short, dot, fill, edge, target, minIconContrast, trayBg) {
+// Saturated hues per category, for dark and light themes: the theme's own tints read as grey at
+// icon size. Changed from Rune's Context palette.
+const VIVID = {
+  shell: ["#3ddc84", "#12874a"],
+  agents: ["#b07cff", "#7c3aed"],
+  codemode: ["#22d3ee", "#0e7490"],
+  files: ["#4ea8ff", "#1d63d8"],
+  skills: ["#ff6fb5", "#c02675"],
+  mcp: ["#2ee6c5", "#0f766e"],
+  cm_catalog: ["#8b9cff", "#4653d6"],
+  chat: ["#ffd166", "#a16207"],
+  reasoning: ["#ff9f43", "#c2560c"],
+  media: ["#f783ff", "#a21caf"],
+  compaction: ["#a3e635", "#4d7c0f"],
+  reserve: ["#ffc53d", "#b45309"],
+};
+
+function makeCat(id, label, short, seed, wash, edge, target, minIconContrast, trayBg) {
+  const vivid = VIVID[id] && parseRaw(VIVID[id][target.r > 128 ? 0 : 1]);
+  const dot = vivid || seed;
+  const fill = vivid ? mix(trayBg, vivid, 0.2) : wash;
   // Account for ~6% white top sheen sitting behind icons at the top of Map tiles.
   const topBg = target.r > 128 ? mix(fill, { r: 255, g: 255, b: 255, a: 255 }, 0.06) : fill;
-  const icon = ensureContrast(dot, topBg, target, minIconContrast || 6.4);
+  const icon = ensureContrast(dot, topBg, target, vivid ? 3 : minIconContrast || 6.4);
   const fillDimHover = mix(trayBg, fill, 0.62);
   const fillDimSel = mix(trayBg, fill, 0.42);
   return {
