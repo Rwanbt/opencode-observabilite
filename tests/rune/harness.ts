@@ -262,6 +262,31 @@ export function serialize(n: Node | undefined, depth = 0): string {
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Approximates Rune's layout with flexbox so the panel can be screenshotted. */
+// Stand-ins for the host's icon set, which screenshots cannot load.
+const GLYPHS: Record<string, string> = {
+  "chevron-down": "M4 6l4 4 4-4",
+  "chevron-right": "M6 4l4 4-4 4",
+  check: "M3 8.5l3.5 3.5L13 4.5",
+  warning: "M8 2.5L14.5 13.5H1.5ZM8 6.5v3M8 11.5v.1",
+  console: "M2 3h12v10H2ZM4.5 6l2 2-2 2M8.5 10h3",
+  "file-document": "M4 2h5l3 3v9H4ZM9 2v3h3M6 8.5h4M6 11h4",
+  brain:
+    "M8 3C6 1.5 3 3 4 5.5C2 6 2 9.5 4 10.5C3.5 13 6.5 14 8 12.5C9.5 14 12.5 13 12 10.5C14 9.5 14 6 12 5.5C13 3 10 1.5 8 3ZM8 3v9.5",
+  "speech-bubble": "M2.5 3h11v8H8l-3 2.5V11H2.5Z",
+  comment: "M2.5 3h11v8H8l-3 2.5V11H2.5ZM5 6h6M5 8.5h4",
+  lock: "M4 7.5h8V13H4ZM5.5 7.5V5a2.5 2.5 0 015 0v2.5",
+  "branch-out":
+    "M3 8h4c2 0 2-4 4-4h2M7 8c2 0 2 4 4 4h2M11.5 2.5L13 4l-1.5 1.5M11.5 10.5L13 12l-1.5 1.5",
+  "bullet-list": "M6 4h8M6 8h8M6 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1",
+  mcp: "M5 2v3M11 2v3M3.5 5h9v3a4.5 4.5 0 01-9 0ZM8 12.5V14",
+  code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5",
+  archive: "M2 3h12v3H2ZM3 6v7h10V6M6 9h4",
+  globe: "M8 2a6 6 0 100 12a6 6 0 100-12M2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12",
+  "graduation-cap": "M1.5 6L8 3l6.5 3L8 9ZM4 7.5V11c2 2 6 2 8 0V7.5",
+  "outline-eye": "M1.5 8c3.5-6 9.5-6 13 0c-3.5 6-9.5 6-13 0M8 6a2 2 0 100 4a2 2 0 100-4",
+  other: "M4 4h8v8H4Z",
+};
+
 export function toHtml(root: Node | undefined, theme: "dark" | "light", width: number): string {
   const tokens = THEMES[theme];
   const color = (v: unknown) => {
@@ -303,7 +328,10 @@ export function toHtml(root: Node | undefined, theme: "dark" | "light", width: n
       );
     if (n.t === "icon") {
       const z = typeof p.size === "number" ? p.size : 14;
-      return `<span style="flex-shrink:0;width:${z}px;height:${z}px;border-radius:3px;background:${color(p.color) ?? color("icon-base")};opacity:${(typeof p.opacity === "number" ? p.opacity : 1) * 0.8}"></span>`;
+      const paint = color(p.color) ?? color("icon-base");
+      const alpha = typeof p.opacity === "number" ? p.opacity : 1;
+      const glyph = GLYPHS[n.text ?? String(p.name)] ?? GLYPHS.other;
+      return `<svg width="${z}" height="${z}" viewBox="0 0 16 16" fill="none" stroke="${paint}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:${alpha}"><path d="${glyph}"/></svg>`;
     }
     if (n.t === "loader" || n.t === "progressCircle")
       return (

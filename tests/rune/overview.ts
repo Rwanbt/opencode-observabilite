@@ -71,7 +71,7 @@ export function overviewRpc(store: TrajectoryStore, journals = new Map<string, E
                   ? {
                       gpus: [
                         {
-                          name: "NVIDIA GeForce RTX 4070 Laptop GPU",
+                          name: "GPU de démonstration",
                           usedMiB: 6_500,
                           totalMiB: 8_188,
                           utilization: 87,
