@@ -56,9 +56,9 @@ col {key="observabilite-tab" w="full" h="full" pt=6}
           text "14 % de 200 k" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-muted" truncate=true shrink=true minW=0 tabular=true grow=1}
         text "Écriture des dernières requêtes" {size=11 weight="regular" lineHeight=14 tracking=0.02 color="text-faint" noWrap=true}
         row {key="speed-history" w=290 h=24 gap=1 align="end" shrink=false help="Vitesse d’écriture des dernières requêtes de cette session" label="Vitesse d’écriture des dernières requêtes de cette session"}
-          box {w=8 h=23 radius=1 fill="avatar-blue" shrink=false}
-          box {w=8 h=11 radius=1 fill="avatar-blue" shrink=false}
-          box {w=8 h=24 radius=1 fill="avatar-blue" shrink=false}
+          box {w=8 h=23 radius=1 fill="#96bcf1ff" shrink=false}
+          box {w=8 h=11 radius=1 fill="#96bcf1ff" shrink=false}
+          box {w=8 h=24 radius=1 fill="#96bcf1ff" shrink=false}
         row {key="open-models" role="button" focusable=true w="full" h=24 gap=6 align="center" radius=3 cursor="pointer" hover="surface-hover" label="Moyennes par modèle et machine" onPress}
           icon "chevron-right" {size=12 color="icon-weak"}
           text "Moyennes par modèle et machine" {size=12 weight="regular" lineHeight=16 tracking=-0.02 color="text-muted" truncate=true shrink=true minW=0}

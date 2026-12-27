@@ -57,7 +57,7 @@ function gauge(key, ratio, width, fill, help) {
   );
 }
 
-function sparkline(key, values, width, help) {
+function sparkline(key, values, width, help, fill) {
   const shown = values.filter(Number.isFinite).slice(-BARS);
   if (shown.length < 2) return false;
   const top = Math.max(...shown);
@@ -69,7 +69,7 @@ function sparkline(key, values, width, help) {
         w,
         h: Math.max(2, Math.round((v / top) * 24)),
         radius: 1,
-        fill: "avatar-blue",
+        fill,
         shrink: false,
       }),
     ),
@@ -99,7 +99,7 @@ const WRITE_HELP =
   "Écriture : tokens générés (réflexion comprise), du premier token à la fin du flux.";
 
 /** The session's latest request: live while it runs, measured once it ends. */
-function speedCard(trace, now, width, extra) {
+function speedCard(trace, now, width, fill, extra) {
   const steps = trace.spans.filter((s) => s.kind === "step");
   const running = steps.findLast((s) => s.status === "running");
   const step = running || steps.findLast((s) => s.speed);
@@ -204,6 +204,7 @@ function speedCard(trace, now, width, extra) {
       (stats?.recent || []).map((r) => r.write),
       inner,
       "Vitesse d’écriture des dernières requêtes de cette session",
+      fill,
     ),
     extra,
   ]);
@@ -244,7 +245,7 @@ function spread(m, width) {
   });
 }
 
-function modelCard(m, best, width, count, money, open, onToggle) {
+function modelCard(m, best, width, count, money, fill, open, onToggle) {
   const inner = width - 22;
   const third = Math.floor((inner - 12) / 3);
   const write = m.writeMs ? (m.writeTokens * 1000) / m.writeMs : undefined;
@@ -287,7 +288,7 @@ function modelCard(m, best, width, count, money, open, onToggle) {
         `${key}-bar`,
         share(write, best),
         inner,
-        "avatar-blue",
+        fill,
         `Écriture moyenne comparée au modèle le plus rapide : ${percent(share(write, best))}`,
       ),
     sparkline(
@@ -295,6 +296,7 @@ function modelCard(m, best, width, count, money, open, onToggle) {
       m.recent.map((r) => r.write),
       inner,
       "Vitesse d’écriture des dernières requêtes",
+      fill,
     ),
     cell(
       [

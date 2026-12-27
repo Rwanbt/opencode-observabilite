@@ -306,7 +306,13 @@ function requestCard(env, r, inner) {
     if (known.length < 2) return false;
     return ui.col({ key, w: inner, gap: 2 }, [
       text(`${label} : jusqu’à ${Math.round(Math.max(...known))} ${unit}`, { color: "text-muted" }),
-      speed.sparkline(`${key}-line`, known, inner, `${label} pendant la génération`),
+      speed.sparkline(
+        `${key}-line`,
+        known,
+        inner,
+        `${label} pendant la génération`,
+        env.color("cm_catalog"),
+      ),
     ]);
   };
   return ui.col(

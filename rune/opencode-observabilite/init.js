@@ -359,8 +359,11 @@ module.exports = plugin.defineWindow((ctx) => {
     return entry;
   }
 
+  // The speed graphs take the Context panel's blue.
+  const blue = (pal) => palette.cat(pal, "cm_catalog").dotHex;
+
   /** Under the speed card: each model of the session and its subagents, and the machine. */
-  function modelDetails(s, width) {
+  function modelDetails(s, width, fill) {
     const open = view.open.has("models");
     const header = ui.row(
       {
@@ -410,7 +413,7 @@ module.exports = plugin.defineWindow((ctx) => {
         header,
         ...models.map((m) => {
           const id = `model-${m.providerID}/${m.model}`;
-          return speed.modelCard(m, best, inner, count, money, view.open.has(id), () => {
+          return speed.modelCard(m, best, inner, count, money, fill, view.open.has(id), () => {
             if (view.open.has(id)) view.open.delete(id);
             else view.open.add(id);
             fire();
@@ -2485,7 +2488,9 @@ module.exports = plugin.defineWindow((ctx) => {
               ],
             ),
           );
-        body.push(speed.speedCard(trace, now, innerW, modelDetails(s, innerW)));
+        body.push(
+          speed.speedCard(trace, now, innerW, blue(pal), modelDetails(s, innerW, blue(pal))),
+        );
         body.push(...frise(trace, pal, innerW, now, list));
         body.push(...ledger(s, list, trace, pal, now, innerW));
       }
