@@ -211,6 +211,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const sessions = ctx.GetService("Sessions");
   const layout = ctx.GetService("Layout");
   const system = ctx.GetService("System");
+  const newestFirst = ctx.GetService("Store").Value("newest-first", true);
   const changed = ctx.CreateSignal();
   const view = {
     filter: "all",
@@ -1586,6 +1587,15 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
+  // Reverses sibling records only: a subagent and its own records stay under their parent call.
+  function latestFirst(rows, depth = 0) {
+    const blocks = [];
+    for (const row of rows)
+      if (row.depth === depth || !blocks.length) blocks.push([row]);
+      else blocks[blocks.length - 1].push(row);
+    return blocks.reverse().flatMap(([head, ...rest]) => [head, ...latestFirst(rest, depth + 1)]);
+  }
+
   // Context's drilldown: the selected row opens a surface-1 panel right under it.
   function inspector(list, trace, now, width = 400) {
     const index = list.findIndex((r) => r.span.id === view.selected);
@@ -1966,7 +1976,20 @@ module.exports = plugin.defineWindow((ctx) => {
   function ledger(s, list, trace, pal, now, width) {
     const out = [];
     const steps = trace.spans.filter((x) => x.kind === "step");
+    const latestOnTop = newestFirst.Get() !== false;
     const turnFilters = ui.row({ gap: 2, wrap: true, justify: "end", shrink: true, minW: 0 }, [
+      modeBtn(
+        "sort-order",
+        latestOnTop ? "↓" : "↑",
+        false,
+        () => {
+          newestFirst.Set(!latestOnTop);
+          fire();
+        },
+        latestOnTop
+          ? "Les plus récents en premier ; afficher les plus anciens d’abord"
+          : "Les plus anciens en premier ; afficher les plus récents d’abord",
+      ),
       ...FILTERS.map((f) =>
         modeBtn(
           `filter-${f.id}`,
@@ -2007,22 +2030,24 @@ module.exports = plugin.defineWindow((ctx) => {
     const kept = new Set(trace.spans.filter((x) => x.kind !== "step").map((x) => x.turn));
     const latest = trace.turns.at(-1)?.n;
     const shown = trace.turns.filter((t) => !trace.dropped || t.n === latest || kept.has(t.n));
+    let olderNote;
     if (trace.dropped) {
       const older = trace.turns.length - shown.length;
       const turns = older ? `${older} ${older > 1 ? "tours anciens" : "tour ancien"} et ` : "";
       const actions = `${trace.dropped} ${trace.dropped > 1 ? "actions anciennes" : "action ancienne"}`;
-      out.push(
-        ui.text(`${turns}${actions} hors du panneau : présents dans l’export.`, {
-          ...MICRO,
-          color: "text-muted",
-          w: "full",
-          wrap: true,
-        }),
-      );
+      olderNote = ui.text(`${turns}${actions} hors du panneau : présents dans l’export.`, {
+        ...MICRO,
+        color: "text-muted",
+        w: "full",
+        wrap: true,
+      });
     }
-    for (const turn of shown) {
+    // The note sits where the missing turns would be.
+    if (olderNote && !latestOnTop) out.push(olderNote);
+    for (const turn of latestOnTop ? [...shown].reverse() : shown) {
       if (view.focusTurn !== undefined && turn.n !== view.focusTurn) continue;
-      const rows = list.filter((r) => r.turn === turn.n);
+      const own = list.filter((r) => r.turn === turn.n);
+      const rows = latestOnTop ? latestFirst(own) : own;
       const all = trace.spans.filter((x) => x.turn === turn.n && x.kind !== "step");
       if (!rows.length && view.filter !== "all") continue;
       const folded = view.folded.has(turn.n);
@@ -2086,6 +2111,9 @@ module.exports = plugin.defineWindow((ctx) => {
           lastStep = step;
           if (items.length) items.push(ui.box(DIVIDER_STRONG));
           items.push(...requestRow(s, step, steps.indexOf(step) + 1, now, width, pal));
+        } else if (r.span.kind === "user" && lastStep) {
+          lastStep = undefined;
+          items.push(ui.box(DIVIDER_STRONG));
         }
         const firstRow = items.length === 0;
         const lastRow = i === rows.length - 1;
@@ -2105,6 +2133,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.col({ key: `sec-turn-${turn.n}`, w: "full", gap: 4 }, [hdr, ui.col(CARD, items)]),
       );
     }
+    if (olderNote && latestOnTop) out.push(olderNote);
     return out;
   }
 

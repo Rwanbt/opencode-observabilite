@@ -98,6 +98,7 @@ export function mount(options: {
   session?: Session;
   rpc: (method: string, input: unknown) => Promise<{ ok: boolean; json?: unknown }>;
   http?: (url: string) => unknown;
+  stored?: Map<string, unknown>;
 }) {
   const session = options.session ?? { id: "ses_parent", serverId: "local", directory: "/repo" };
   const tokens = THEMES[options.theme ?? "dark"];
@@ -120,7 +121,14 @@ export function mount(options: {
     }
   > = {};
 
+  const stored = options.stored ?? new Map<string, unknown>();
   const services: Record<string, unknown> = {
+    Store: {
+      Value: (key: string, initial: unknown) => ({
+        Get: () => (stored.has(key) ? stored.get(key) : initial),
+        Set: (value: unknown) => void stored.set(key, value),
+      }),
+    },
     Server: {
       RequestAsync: async (_method: string, url: string) => {
         const json = options.http?.(url);

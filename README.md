@@ -105,7 +105,8 @@ version n’ont pas de journal : leur conversation reste exportée en entier.
   durée, pauses compressées, bandes de tours au-dessus. Les requêtes au modèle séparent
   l’attente du premier token de la génération. Mode **Séquence** : une colonne par action.
 - **Chronologie** : actions groupées par tour et par requête, sous-agents imbriqués et
-  dépliables, filtres Tout / Outils / Erreurs / Sous-agents, repli des tours.
+  dépliables, filtres Tout / Outils / Erreurs / Sous-agents, repli des tours. Les tours et actions les
+  plus récents sont en haut ; le bouton ↓ / ↑ inverse le sens, et le choix est conservé.
 - **Inspecteur** sous l’action choisie : statut, tour, début, durée, tokens, coût, erreur,
   entrée et sortie, navigation Précédent / Suivant.
 - **Détail complet** dans une fenêtre : onglets Entrée / Sortie / Erreur, texte intégral

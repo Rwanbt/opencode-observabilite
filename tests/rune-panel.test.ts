@@ -136,21 +136,22 @@ describe("Rune trajectory panel", () => {
   it("lists records in order, nesting the subagent under its call, with request separators", async () => {
     const p = (await mounted()).panel();
     expect(ledgerKeys(p)).toEqual([
-      "user:1800000000050:0",
-      "think:m1:0",
-      "c1",
-      "perm:p1",
-      "c2",
+      "c5",
+      "user:1800000020000:11",
+      "text:m2:0",
+      "c4",
       "c3",
       "sub:ses_child",
-      "c4",
-      "text:m2:0",
-      "user:1800000020000:11",
-      "c5",
+      "c2",
+      "perm:p1",
+      "c1",
+      "think:m1:0",
+      "user:1800000000050:0",
     ]);
     const t = texts(p);
     expect(t).toEqual(expect.arrayContaining(["Requête 1", "Requête 2", "Requête 3"]));
-    expect(t.indexOf("Requête 1")).toBeLessThan(t.indexOf("Requête 2"));
+    expect(t.indexOf("Requête 2")).toBeLessThan(t.indexOf("Requête 1"));
+    expect(t.filter((x) => x === "Requête 1")).toHaveLength(1);
     const bash = byKey(p, "rec-c2");
     expect(texts(bash)).toEqual(["console", "bash", "pnpm build", "4.0 s", "erreur"]);
     expect(bash.props.label).toBe("Outil bash, pnpm build, Erreur, 4.0 s");
@@ -191,7 +192,7 @@ describe("Rune trajectory panel", () => {
     );
     expect(t).toContain('  "newString": "x: number"');
     const keys = ledgerKeys(m.panel());
-    expect(keys.indexOf("c5")).toBe(keys.length - 1);
+    expect(keys.indexOf("c5")).toBe(0);
     press(byKey(m.panel(), "insp-prev"));
     expect(texts(byKey(m.panel(), "inspector"))[0]).toBe("Demande · 10 / 11");
     expect(byKey(m.panel(), "insp-next").props.disabled).toBe(false);
@@ -207,6 +208,31 @@ describe("Rune trajectory panel", () => {
     expect(t).toContain("tsc: 2 errors");
   });
 
+  it("lists the latest work first, and oldest first on demand, remembered", async () => {
+    const stored = new Map<string, unknown>();
+    const m = await mounted({ stored });
+    expect(ledgerKeys(m.panel())).toEqual([
+      "c5",
+      "user:1800000020000:11",
+      "text:m2:0",
+      "c4",
+      "c3",
+      "sub:ses_child",
+      "c2",
+      "perm:p1",
+      "c1",
+      "think:m1:0",
+      "user:1800000000050:0",
+    ]);
+    const turns = (root: Node | undefined) =>
+      findAll(root, (n) => /^turn-\d/.test(String(n.props.key))).map((n) => n.props.key);
+    expect(turns(m.panel())).toEqual(["turn-2", "turn-1"]);
+    press(byKey(m.panel(), "sort-order"));
+    expect(turns(m.panel())).toEqual(["turn-1", "turn-2"]);
+    expect(ledgerKeys(m.panel()).at(-1)).toBe("c5");
+    expect(turns((await mounted({ stored })).panel())).toEqual(["turn-1", "turn-2"]);
+  });
+
   it("filters the ledger and the frieze", async () => {
     const m = await mounted();
     press(byKey(m.panel(), "filter-errors"));
@@ -217,14 +243,14 @@ describe("Rune trajectory panel", () => {
     press(byKey(m.panel(), "filter-agents"));
     expect(ledgerKeys(m.panel())).toEqual(["c3", "sub:ses_child"]);
     press(byKey(m.panel(), "filter-tools"));
-    expect(ledgerKeys(m.panel())).toEqual(["c1", "c2", "c3", "sub:ses_child", "c4", "c5"]);
+    expect(ledgerKeys(m.panel())).toEqual(["c5", "c4", "c3", "sub:ses_child", "c2", "c1"]);
     expect(byKey(m.panel(), "filter-tools").props.selected).toBe(true);
   });
 
   it("folds turns, and unfolds the turn of a bar clicked in the frieze", async () => {
     const m = await mounted();
     press(byKey(m.panel(), "turn-1"));
-    expect(ledgerKeys(m.panel())).toEqual(["user:1800000020000:11", "c5"]);
+    expect(ledgerKeys(m.panel())).toEqual(["c5", "user:1800000020000:11"]);
     press(byKey(m.panel(), "fold-turns"));
     expect(ledgerKeys(m.panel())).toEqual([]);
     expect(texts(byKey(m.panel(), "fold-turns"))).toEqual(["Déplier"]);
@@ -266,7 +292,7 @@ describe("Rune trajectory panel", () => {
   it("isolates a turn from its band and restores all turns", async () => {
     const m = await mounted();
     press(byKey(m.panel(), "band-2"));
-    expect(ledgerKeys(m.panel())).toEqual(["user:1800000020000:11", "c5"]);
+    expect(ledgerKeys(m.panel())).toEqual(["c5", "user:1800000020000:11"]);
     // The band also frames its turn: turn 1 leaves the window.
     expect(findAll(m.panel(), (n) => n.props.key === "fr-c1")).toHaveLength(0);
     expect(byKey(m.panel(), "fr-c5").props.w as number).toBeGreaterThan(40);
