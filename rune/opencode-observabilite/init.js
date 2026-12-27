@@ -734,44 +734,27 @@ module.exports = plugin.defineWindow((ctx) => {
       const s = sessions.Routed();
       if (!s || props.active === false || (props.sessionId && props.sessionId !== s.id)) return;
       const { trace, duration } = state(s);
-      const st = statusOf(trace);
+      // As quiet as the native header buttons: the icon alone, the figures in its tooltip.
       const label = trace
         ? `Observabilité : ${plural(trace.totals.steps, "étape")}, ${plural(trace.totals.tools, "outil")}, ${ms(duration)}${trace.totals.errors ? `, ${plural(trace.totals.errors, "erreur")}` : ""}`
         : "Observabilité de l’IA";
-      const lead =
-        st === "running"
-          ? ui.loader({ size: 14 })
-          : ui.icon("outline-eye", {
-              size: 14,
-              color: st === "error" ? "status-danger" : "icon-weak",
-            });
-      const children = [lead];
-      if (!props.compact)
-        children.push(
-          ui.text(`Trace ${trace ? trace.totals.tools : "—"}`, {
-            size: 12,
-            tabular: true,
-            color: "text-muted",
-          }),
-        );
       return ui.row({ align: "center" }, [
         ui.row(
           {
             key: `observabilite-meter-${s.id}`,
             role: "button",
             focusable: true,
+            w: 28,
             h: 28,
-            gap: 6,
-            px: 8,
             radius: 6,
-            align: "center",
+            center: true,
             hover: "surface-hover",
             press: "surface-press",
             label,
             help: label,
             onPress: () => layout.TogglePanel("main", { sessionId: s.id, pane: "side" }),
           },
-          children,
+          [ui.icon("outline-eye", { size: 16, color: "icon-base" })],
         ),
       ]);
     },

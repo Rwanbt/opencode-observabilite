@@ -150,7 +150,7 @@ couleur ; chaque élément interactif a un libellé accessible et se focalise au
   `$OPENCODE_OBSERVABILITE_DIR`), fichiers en `0600`, supprimer une session efface sa trace. La trace garde des aperçus bornés
   (4 000 caractères) ; le texte intégral des 300 dernières actions longues va dans un fichier
   `<session>.detail` à côté.
-- **Panneau Rune** (`rune/opencode-observabilite`) : bouton **Trace** dans l’en-tête de
+- **Panneau Rune** (`rune/opencode-observabilite`) : bouton en forme d’œil dans l’en-tête de
   session et panneau latéral **Observabilité**, rafraîchi automatiquement.
 
 ## Installation locale

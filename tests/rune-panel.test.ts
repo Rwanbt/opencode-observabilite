@@ -56,7 +56,9 @@ describe("Rune header button", () => {
   it("summarizes in words and opens the side panel", async () => {
     const m = await mounted();
     const button = findAll(m.header(), (n) => n.props.role === "button")[0];
-    expect(texts(button)).toEqual(["outline-eye", "Trace 5"]);
+    // The icon alone, never red, whatever happened in the session.
+    expect(texts(button)).toEqual(["outline-eye"]);
+    expect(button.children[0].props.color).toBe("icon-base");
     expect(button.props.label).toBe("Observabilité : 3 étapes, 5 outils, 21 s, 1 erreur");
     press(button);
     expect(m.toggles).toEqual([["main", { sessionId: PARENT, pane: "side" }]]);
