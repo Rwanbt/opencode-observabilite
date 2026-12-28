@@ -58,7 +58,8 @@ describe("Rune header button", () => {
     const button = findAll(m.header(), (n) => n.props.role === "button")[0];
     // The icon alone, never red, whatever happened in the session.
     expect(texts(button)).toEqual(["outline-eye"]);
-    expect(button.children[0].props.color).toBe("icon-base");
+    // The same grey as the native "Résumé" button beside it.
+    expect(button.children[0].props.color).toBe("icon-weak");
     expect(button.props.label).toBe("Observabilité : 3 étapes, 5 outils, 21 s, 1 erreur");
     press(button);
     expect(m.toggles).toEqual([["main", { sessionId: PARENT, pane: "side" }]]);

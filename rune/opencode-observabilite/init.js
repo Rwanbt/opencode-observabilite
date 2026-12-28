@@ -747,7 +747,7 @@ module.exports = plugin.defineWindow((ctx) => {
             help: label,
             onPress: () => layout.TogglePanel("main", { sessionId: s.id, pane: "side" }),
           },
-          [ui.icon("outline-eye", { size: 16, color: "icon-base" })],
+          [ui.icon("outline-eye", { size: 16, color: "icon-weak" })],
         ),
       ]);
     },
